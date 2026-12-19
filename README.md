@@ -61,7 +61,7 @@ password, so only do this on a network you trust.
 </tr>
 <tr>
 <td><img src="docs/images/telemetry.jpg" alt="Telemetry"><br><b>📈 Telemetry for every driver</b><br>Record everyone with one button. Compare up to three laps by speed, throttle, brake, steering and time lost.</td>
-<td><img src="docs/images/flags.jpg" alt="Flags"><br><b>🟡 Flags</b><br>Full course yellow, virtual safety car, safety car, red and green, each with a hotkey.</td>
+<td><img src="docs/images/flags.jpg" alt="Flags"><br><b>🟡 Flags</b><br>Full course yellow, virtual safety car, safety car, red and green. Hotkeys for all but red.</td>
 </tr>
 </table>
 
