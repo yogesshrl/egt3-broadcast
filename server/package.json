@@ -1,0 +1,21 @@
+{
+  "name": "egt3-broadcast-server",
+  "version": "0.7.3",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "eGT3 broadcast hub: receives the AC bridge feed, computes timing, serves the OBS overlay and director panel.",
+  "scripts": {
+    "start": "node server.js",
+    "demo": "node demo.js",
+    "test": "node --test",
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "postject": "^1.0.0-alpha.6"
+  }
+}

@@ -1,0 +1,30 @@
+# Push a tag such as v0.7.3 and GitHub builds the zip from that exact code and publishes it.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.0
+      - run: npm ci
+        working-directory: server
+      - run: npm test
+        working-directory: server
+      - run: npm run build
+        working-directory: server
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip="dist/EGT3_Broadcast_${GITHUB_REF_NAME}.zip"
+          test -f "$zip"   # the tag and manifest.ini must have the same version
+          sha256sum "$zip"
+          gh release create "$GITHUB_REF_NAME" "$zip" --title "eGT3 Broadcast $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>eGT3 Settings</title>
+  <link rel="icon" href="assets/egt3-mark.png">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Chakra+Petch:wght@600;700&display=swap" rel="stylesheet">
+  <style>
+    :root { --bg: #0b0d10; --panel: #14171c; --line: #252a32; --text: #eef1f5; --muted: #8b94a1; --accent: #ff6a13; --green: #22d36b; --red: #ff5a5a;
+      --chrome: linear-gradient(180deg, #ffffff 0%, #c9d0d8 45%, #7d8794 55%, #e8ecf0 100%); }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font: 500 15px/1.35 'Barlow Semi Condensed', 'Segoe UI', sans-serif; }
+    header { display: flex; align-items: center; gap: 16px; padding: 10px 18px; border-bottom: 2px solid var(--accent); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+    header img { height: 34px; }
+    header h1 { font: 700 18px/1 'Chakra Petch'; letter-spacing: .1em; }
+    header nav { margin-left: auto; display: flex; gap: 8px; }
+    a { color: var(--text); }
+    main { max-width: 1100px; margin: 0 auto; padding: 18px; display: grid; gap: 16px; }
+    section { background: var(--panel); border: 1px solid var(--line); padding: 16px 18px; }
+    h2 { font: 700 12px/1 'Chakra Petch'; letter-spacing: .16em; color: var(--muted); margin-bottom: 12px; }
+    p.note { color: var(--muted); font-size: 14px; margin-bottom: 12px; max-width: 760px; }
+    button, .btn { font: 600 13px/1 'Chakra Petch', sans-serif; letter-spacing: .05em; color: var(--text); background: #222730; border: 1px solid #333a45; padding: 8px 12px; cursor: pointer; text-decoration: none; display: inline-block; }
+    button:hover, .btn:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); color: #111; border-color: var(--accent); }
+    button.danger:hover { border-color: var(--red); color: var(--red); }
+    button:disabled { opacity: .4; cursor: default; }
+    input[type=text], input[type=number], select { background: #0f1216; color: var(--text); border: 1px solid #333a45; padding: 7px 9px; font: 600 15px 'Barlow Semi Condensed', sans-serif; }
+    input[type=number] { width: 70px; }
+    label.chk { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; cursor: pointer; white-space: nowrap; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+    .slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 4px; }
+    .slots div { background: #0f1216; border: 1px solid var(--line); padding: 10px 12px; font-size: 14px; color: var(--muted); }
+    .slots b { display: block; color: var(--text); font: 700 12px 'Chakra Petch'; letter-spacing: .1em; margin-bottom: 4px; }
+    .sponsor { display: grid; grid-template-columns: 220px 1fr auto; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); align-items: start; }
+    .sponsor:first-child { border-top: 0; }
+    .sponsor.off { opacity: .55; }
+    .preview { display: grid; gap: 6px; }
+    .tile { height: 70px; display: flex; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box; padding: 8px 14px; background: #0d0f13; border: 1px solid var(--line); }
+    .tile.light { background: var(--chrome); }
+    .tile img { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
+    .fields { display: grid; gap: 10px; }
+    .fields .segs { color: var(--muted); font-size: 14px; }
+    .side { display: grid; gap: 6px; }
+    .tier { font: 700 10px/1 'Chakra Petch'; letter-spacing: .14em; padding: 4px 6px; background: #333a45; justify-self: start; }
+    .tier.title { background: var(--accent); color: #111; }
+    .add { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .status { font: 600 13px 'Chakra Petch'; letter-spacing: .06em; }
+    .status.ok { color: var(--green); } .status.err { color: var(--red); } .status.dirty { color: var(--accent); }
+    .savebar { position: sticky; bottom: 0; display: flex; gap: 12px; align-items: center; justify-content: flex-end; padding: 12px 18px; background: var(--panel); border-top: 1px solid var(--line); }
+    button.rec { background: var(--accent); color: #111; border-color: var(--accent); padding: 12px 18px; font-size: 14px; }
+    button.rec.on { background: #2a1416; color: var(--text); border-color: var(--red); }
+    button.rec.on::before { content: ''; display: inline-block; width: 10px; height: 10px; background: var(--red); margin-right: 8px; }
+    .empty { color: var(--muted); padding: 8px 0; }
+    .warn { color: var(--accent); font-size: 14px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="assets/egt3-mark.png" alt="eGT3">
+    <h1>SETTINGS</h1>
+    <nav><a class="btn" href="/director">DIRECTOR</a><a class="btn" href="/telemetry">TELEMETRY</a><a class="btn" href="/?bg=1" target="_blank">OVERLAY</a></nav>
+  </header>
+
+  <main>
+    <section>
+      <h2>TELEMETRY</h2>
+      <p class="note">Records speed, throttle, brake, steering, gear and RPM of every car in the session. Drivers install nothing. It stays on for the next sessions until you stop it. Let your drivers know they are being recorded.</p>
+      <div class="row"><button class="rec" id="rec" disabled>RECORD ALL DRIVERS</button><a class="btn" href="/telemetry">OPEN TELEMETRY</a><span id="recText"></span></div>
+    </section>
+
+    <section>
+      <h2>HOW SPONSORS APPEAR</h2>
+      <p class="note">eGT3 stays the main brand on every graphic. Sponsors fill these fixed slots, on the OBS overlay and the in-game HUD at the same time. Changes go live as soon as you save.</p>
+      <div class="slots">
+        <div><b>TITLE SPONSOR</b>"Presented by" logo next to the eGT3 mark in the header. One at a time: the first enabled title sponsor.</div>
+        <div><b>PARTNERS</b>"Official partner" logo under the timing tower, rotating through all enabled partners.</div>
+        <div><b>MOMENTS</b>A sponsor can present a moment: fastest lap, overtakes, pit stops, battles, results board, race winner.</div>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <label class="chk"><input type="checkbox" id="showTitle"> Show title sponsor</label>
+        <label class="chk"><input type="checkbox" id="showPartners"> Show partner rotation</label>
+        <label class="chk"><input type="checkbox" id="showSegments"> Show sponsored moments</label>
+        <label class="chk">Rotate partners every <input type="number" id="rotateSeconds" min="4" max="120"> s</label>
+      </div>
+    </section>
+
+    <section>
+      <h2>ADD A SPONSOR</h2>
+      <p class="note">Logo: PNG, JPG or WebP, up to 5 MB. A transparent PNG looks best. Pick a light tile for dark logos.</p>
+      <div class="add">
+        <input type="text" id="newName" placeholder="Sponsor name" maxlength="60">
+        <select id="newTier"><option value="partner">Partner</option><option value="title">Title sponsor</option></select>
+        <input type="file" id="newLogo" accept="image/png,image/jpeg,image/webp">
+        <button class="primary" id="addBtn">ADD SPONSOR</button>
+        <span class="status" id="addStatus"></span>
+      </div>
+    </section>
+
+    <section>
+      <h2>SPONSORS</h2>
+      <div id="list"></div>
+      <div class="warn" id="titleWarn"></div>
+    </section>
+
+    <section>
+      <h2>TIMING TOWER</h2>
+      <p class="note">The tower sits flush against the left edge with every driver's full name. Make it bigger for small screens or streams watched on phones. Applies at once to the OBS overlay and the in-game HUD (the header grows with it).</p>
+      <div class="row" id="towerSizes"></div>
+    </section>
+
+    <section>
+      <h2>ON AIR</h2>
+      <div class="row"><button id="breakBtn">SHOW SPONSOR BREAK NOW (12 s)</button><span class="note" style="margin:0">Full-screen thank-you card with the eGT3 mark, title sponsor and partners.</span></div>
+    </section>
+  </main>
+
+  <div class="savebar"><span class="status" id="saveStatus"></span><button class="primary" id="saveBtn">SAVE</button></div>
+
+  <script type="module" src="settings.js"></script>
+</body>
+</html>

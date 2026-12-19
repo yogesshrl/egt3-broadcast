@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>eGT3 Broadcast Overlay</title>
+  <link rel="icon" href="assets/egt3-mark.png">
+  <!-- OBS: Browser source, 1920x1080, this URL. Add ?only=tower,map to split widgets across sources, ?bg=1 for a test background. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@0,500;0,600;0,700;1,600;1,700&family=Chakra+Petch:ital,wght@0,500;0,600;0,700;1,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <div id="stage">
+    <div id="flagbar"></div>
+
+    <header id="header" class="w-header">
+      <img class="mark" src="assets/egt3-mark.png" alt="eGT3">
+      <div class="session">
+        <div class="kind" id="sessKind">RACE</div>
+        <div class="progress" id="sessProgress">LAP 1 / 10</div>
+      </div>
+      <div class="meta">
+        <div id="trackName">-</div>
+        <div class="temps"><span id="air">-</span><span id="road">-</span></div>
+      </div>
+      <div class="presented hidden" id="titleSponsor"><span>PRESENTED BY</span><div class="logo-tile"><img alt=""></div></div>
+    </header>
+
+    <section id="tower" class="w-tower">
+      <div class="tower-head"><span>INDIAN NATIONAL RACING CHAMPIONSHIP</span><b id="towerMode">INTERVAL</b></div>
+      <div class="tower-rows" id="towerRows"></div>
+      <div class="tower-sponsor hidden" id="partnerSlot"><span>OFFICIAL PARTNER</span><div class="logo-tile"><img alt=""></div></div>
+    </section>
+
+    <section id="map" class="w-map">
+      <svg id="mapSvg" viewBox="0 0 400 300"></svg>
+    </section>
+
+    <section id="toasts" class="w-toasts"></section>
+
+    <section id="battle" class="w-battle"></section>
+
+    <section id="card" class="w-card"></section>
+
+    <section id="countdown" class="w-countdown"></section>
+
+    <section id="results" class="w-results"></section>
+
+    <section id="winner" class="w-winner"></section>
+
+    <section id="sponsorBreak" class="w-sponsors hidden"></section>
+  </div>
+  <script type="module" src="overlay.js"></script>
+</body>
+</html>

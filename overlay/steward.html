@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>eGT3 Race Control</title>
+  <link rel="icon" href="assets/egt3-mark.png">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Chakra+Petch:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="steward.css">
+</head>
+<body>
+  <header>
+    <img src="assets/egt3-mark.png" alt="eGT3">
+    <h1>RACE CONTROL</h1>
+    <span id="session" class="session"></span>
+    <div id="flagPill" class="flag-pill green">GREEN</div>
+    <div class="status">
+      <span id="netStatus" class="net"></span>
+      <span id="replayStatus" class="replay"></span>
+      <button id="liveBtn" class="hidden">BACK TO LIVE</button>
+      <span title="eGT3 server"><i class="dot" id="feedDot"></i>SERVER</span>
+      <span title="eGT3 app in AC"><i class="dot" id="bridgeDot"></i>AC</span>
+    </div>
+  </header>
+
+  <nav id="tabs">
+    <button data-tab="incidents" class="on">INCIDENTS <b id="openCount" class="badge"></b></button>
+    <button data-tab="live">LIVE TIMING</button>
+    <button data-tab="controls">CONTROLS</button>
+    <button data-tab="penalties">PENALTIES <b id="servingCount" class="badge"></b></button>
+    <button data-tab="messages">MESSAGES</button>
+    <button data-tab="map">TRACK MAP</button>
+    <button data-tab="results">RESULTS</button>
+    <button data-tab="settings">SETTINGS</button>
+  </nav>
+
+  <main>
+    <div class="content">
+
+      <!-- ------------------------------------------------------------ incidents -->
+      <section id="tab-incidents" class="tab on">
+        <div class="toolbar">
+          <div class="seg" id="statusFilter">
+            <button data-v="open" class="on">OPEN</button><button data-v="decided">DECIDED</button><button data-v="all">ALL</button>
+          </div>
+          <div class="chips" id="kindFilter"></div>
+          <span class="grow"></span>
+          <button id="stampBtn" title="Mark an incident on the car the AC camera is on">STAMP CAMERA CAR</button>
+        </div>
+        <div id="incidents" class="list"></div>
+      </section>
+
+      <!-- ------------------------------------------------------------ live timing -->
+      <section id="tab-live" class="tab">
+        <p class="hint">Click a driver to put the AC camera on them. Penalty and message buttons act on that driver.</p>
+        <table class="grid"><thead><tr>
+          <th>P</th><th>No</th><th>Driver</th><th class="r">Gap</th><th class="r">Int</th><th class="r">Last</th><th class="r">Best</th><th class="r">Lap</th><th>Pits</th><th>TL</th><th>Pen</th><th title="Driver runs the eGT3 race control script">eGT3</th><th></th>
+        </tr></thead><tbody id="timing"></tbody></table>
+      </section>
+
+      <!-- ------------------------------------------------------------ controls -->
+      <section id="tab-controls" class="tab">
+        <div class="now-flag" id="nowFlag"></div>
+        <div class="controls">
+          <div class="card">
+            <h3>FULL COURSE YELLOW</h3>
+            <div class="btns"><button data-flag="fcy" class="y">FULL COURSE YELLOW</button><button data-flag="fcy-ending" class="y2">FCY ENDING</button></div>
+            <label>Speed limit <input type="number" id="spd-fcy" min="30" max="200"> km/h</label>
+          </div>
+          <div class="card">
+            <h3>VIRTUAL SAFETY CAR</h3>
+            <div class="btns"><button data-flag="vsc" class="y">VIRTUAL SAFETY CAR</button><button data-flag="vsc-ending" class="y2">VSC ENDING</button></div>
+            <label>Speed limit <input type="number" id="spd-vsc" min="30" max="250"> km/h</label>
+          </div>
+          <div class="card wide">
+            <h3>SAFETY CAR</h3>
+            <div class="btns">
+              <button data-flag="sc" class="y">DEPLOY SAFETY CAR</button>
+              <button data-flag="sc-catch" class="y2">CATCH THE SAFETY CAR</button>
+              <button data-flag="sc-passaround" class="y2">PASS AROUND</button>
+              <button data-flag="sc-ordering" class="y2">CLASS ORDERING</button>
+              <button data-flag="sc-pace" class="y2">LEADER SETS PACE</button>
+              <button data-flag="sc-in" class="y2">SC IN THIS LAP</button>
+            </div>
+            <label>Speed limit <input type="number" id="spd-sc" min="30" max="250"> km/h</label>
+            <p class="hint">AC has no physical safety car: drivers see the instruction and the limit on screen, and passing while it is out becomes an incident.</p>
+          </div>
+          <div class="card wide">
+            <h3>RESTART</h3>
+            <div class="btns"><button data-flag="ready-green" class="y2">READY FOR GREEN</button><button data-flag="green" class="g">GREEN FLAG</button><button data-flag="red" class="r">RED FLAG</button></div>
+            <label class="full">Extra text for drivers (optional) <input type="text" id="flagText" maxlength="60" placeholder="e.g. Debris at turn 3"></label>
+          </div>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ penalties -->
+      <section id="tab-penalties" class="tab">
+        <div class="toolbar"><button id="newPenalty" class="primary">ISSUE PENALTY</button><span class="grow"></span><span id="lapsLeft" class="hint"></span></div>
+        <table class="grid"><thead><tr>
+          <th>Time</th><th>Driver</th><th>Penalty</th><th>Reason</th><th>Status</th><th>By</th><th></th>
+        </tr></thead><tbody id="penalties"></tbody></table>
+      </section>
+
+      <!-- ------------------------------------------------------------ messages -->
+      <section id="tab-messages" class="tab">
+        <div class="card">
+          <h3>MESSAGE TO DRIVERS</h3>
+          <div class="row">
+            <select id="msgTo"></select>
+            <select id="msgStyle"><option value="0">Race control</option><option value="1">Blue flag</option></select>
+          </div>
+          <div class="row"><input type="text" id="msgText" maxlength="80" placeholder="Message (max 80 characters)" list="msgPresets"><button id="msgSend" class="primary">SEND</button></div>
+          <datalist id="msgPresets">
+            <option value="Track limits: next offence will be penalised">
+            <option value="Let faster cars through, blue flag">
+            <option value="Rejoin the track safely">
+            <option value="Incident noted, under investigation after the race">
+            <option value="Debris on track, take care">
+            <option value="Hold position until the line">
+          </datalist>
+          <p class="hint">Shows on the drivers' screens (eGT3 driver script). Drivers without it don't see it.</p>
+        </div>
+        <div class="card" id="voiceCard">
+          <h3>VOICE TO DRIVERS</h3>
+          <div class="row"><select id="voiceTo"></select><button id="pttBtn" class="ptt">HOLD TO TALK</button></div>
+          <p class="hint" id="voiceHint"></p>
+        </div>
+        <div class="card">
+          <h3>SERVER ADMIN (CHAT COMMANDS)</h3>
+          <p class="hint">You must be logged in as admin on the server first: type <code>/admin &lt;password&gt;</code> in AC's chat yourself.</p>
+          <div class="row"><select id="adminCar"></select><button data-admin="kick">KICK</button><button data-admin="ban" class="danger">BAN</button></div>
+          <div class="row"><button data-admin="next">NEXT SESSION</button><button data-admin="restart">RESTART SESSION</button></div>
+          <div class="row"><input type="text" id="adminCmd" placeholder="/command" maxlength="200"><button id="adminSend">SEND COMMAND</button></div>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ map -->
+      <section id="tab-map" class="tab">
+        <svg id="map" viewBox="0 0 1000 700"></svg>
+        <p class="hint">Orange markers: incidents in the last 10 minutes. Click one to open it.</p>
+      </section>
+
+      <!-- ------------------------------------------------------------ results -->
+      <section id="tab-results" class="tab">
+        <div class="toolbar">
+          <span id="resultsTitle" class="title"></span><span class="grow"></span>
+          <a class="button" href="/api/rc/results.csv" download>DOWNLOAD CSV</a>
+          <button id="resultsDiscord">POST TO DISCORD</button>
+        </div>
+        <table class="grid"><thead><tr>
+          <th>Pos</th><th>No</th><th>Driver</th><th class="r">Laps</th><th class="r">Race time</th><th class="r">Pen</th><th class="r">Final</th><th class="r">Gap</th><th class="r">Best</th><th>Notes</th>
+        </tr></thead><tbody id="results"></tbody></table>
+        <p class="hint">Provisional until the session ends. Time penalties, unserved drive-throughs and stop-gos, position drops and disqualifications are applied.</p>
+      </section>
+
+      <!-- ------------------------------------------------------------ settings -->
+      <section id="tab-settings" class="tab">
+        <form id="settingsForm" class="settings" autocomplete="off">
+          <div class="card">
+            <h3>STEWARD</h3>
+            <label>Your name (shown to other stewards and in Discord) <input name="stewardName" maxlength="32"></label>
+            <label>Steward / spectator entries to leave out of timing and results (one per line) <textarea name="hiddenNames" rows="3"></textarea></label>
+            <label class="chk"><input type="checkbox" name="sound"> Beep for new incidents</label>
+          </div>
+          <div class="card">
+            <h3>PENALTIES</h3>
+            <label>Laps to serve a drive-through / stop-go <input type="number" name="dtLaps" min="1" max="10"></label>
+            <label>Default stop-go (s) <input type="number" name="sgSeconds" min="1" max="60"></label>
+            <label>Unserved drive-through becomes (s) <input type="number" name="convertDT" min="0" max="120"></label>
+            <label>Unserved stop-go adds (s, plus the stop time) <input type="number" name="convertSG" min="0" max="180"></label>
+            <h4>Track limits</h4>
+            <label class="chk"><input type="checkbox" name="tl.auto"> Automatic: warn, then penalise invalidated laps</label>
+            <label>Black and white flag at cut number <input type="number" name="tl.warnAt" min="1" max="20"></label>
+            <label>Then a time penalty every N cuts <input type="number" name="tl.penaltyEvery" min="1" max="10"></label>
+            <label>Track limits penalty (s) <input type="number" name="tl.penaltySeconds" min="1" max="60"></label>
+          </div>
+          <div class="card">
+            <h3>NEUTRALISATION SPEEDS (KM/H)</h3>
+            <label>Full course yellow <input type="number" name="fcySpeed" min="30" max="200"></label>
+            <label>Virtual safety car <input type="number" name="vscSpeed" min="30" max="250"></label>
+            <label>Safety car <input type="number" name="scSpeed" min="30" max="250"></label>
+            <h4>Detection</h4>
+            <label>Ignore contacts below (km/h closing speed) <input type="number" name="contactMinKmh" min="0" max="100"></label>
+            <label>Ignore wall hits below (km/h lost) <input type="number" name="wallMinKmh" min="0" max="200"></label>
+          </div>
+          <div class="card">
+            <h3>HOTKEYS (WHILE AC HAS FOCUS)</h3>
+            <div id="hotkeys" class="hotkeys"></div>
+            <p class="hint">Click a key box, then press the key (with Ctrl / Shift if you want). Esc clears it.</p>
+          </div>
+          <div class="card">
+            <h3>DISCORD</h3>
+            <label>Webhook URL <input name="discord.webhook" type="password" placeholder="https://discord.com/api/webhooks/..."></label>
+            <p class="hint" id="webhookState"></p>
+            <label class="chk"><input type="checkbox" name="discord.postPenalties"> Post penalties</label>
+            <label class="chk"><input type="checkbox" name="discord.postDecisions"> Post "no further action" decisions</label>
+            <label class="chk"><input type="checkbox" name="discord.postClips"> Post incident clips</label>
+            <label class="chk"><input type="checkbox" name="discord.postResults"> Allow posting results</label>
+            <div class="row"><button type="button" id="discordTest">SEND TEST MESSAGE</button></div>
+          </div>
+          <div class="card">
+            <h3>OBS INCIDENT CLIPS</h3>
+            <p class="hint">OBS: Tools &gt; WebSocket Server Settings &gt; Enable. OBS must be capturing AC. A clip plays the AC replay from before the incident and records it.</p>
+            <label>Host <input name="obs.host"></label>
+            <label>Port <input type="number" name="obs.port" min="1" max="65535"></label>
+            <label>Password <input name="obs.password" type="password"></label>
+            <p class="hint" id="obsPassState"></p>
+            <label>Seconds before the incident <input type="number" name="obs.preroll" min="1" max="30"></label>
+            <label>Seconds after <input type="number" name="obs.after" min="1" max="30"></label>
+            <label>Camera <select name="obs.cam"><option value="chase">Chase</option><option value="tv">TV</option><option value="car">Car (F6)</option><option value="cockpit">Cockpit</option><option value="heli">Helicopter</option></select></label>
+            <label class="chk"><input type="checkbox" name="obs.clean"> Hide apps and HUD while recording</label>
+            <div class="row"><button type="button" id="obsTest">TEST OBS CONNECTION</button></div>
+          </div>
+          <div class="card wide">
+            <h3>DRIVER SCRIPT SETUP (DRIVERS INSTALL NOTHING)</h3>
+            <p class="hint">1. Put <a href="/driver/egt3-race-control.lua" download>egt3-race-control.lua</a> somewhere public (a GitHub repository or the eGT3 relay) and paste its address below.
+              2. Paste the text below into the server's CSP extra options (Assetto Hosting panel: CSP Options &gt; CSP Extra Options). 3. Restart the server.</p>
+            <label>Driver script address <input name="scriptUrl" placeholder="https://.../egt3-race-control.lua"></label>
+            <label>Sounds address (optional) <input name="soundsUrl" placeholder="https://.../sounds"></label>
+            <label>eGT3 relay address (voice, optional) <input name="relay.url" placeholder="https://..."></label>
+            <label>Relay key <input name="relay.key" type="password"></label>
+            <pre id="snippet" class="snippet"></pre>
+            <div class="row"><button type="button" id="copySnippet">COPY</button></div>
+          </div>
+          <div class="savebar"><span id="saveStatus" class="status"></span><button type="submit" class="primary">SAVE SETTINGS</button></div>
+        </form>
+      </section>
+    </div>
+
+    <aside>
+      <h2>QUICK FLAGS</h2>
+      <div class="quick">
+        <button data-flag="fcy" class="y">FCY</button><button data-flag="vsc" class="y">VSC</button><button data-flag="sc" class="y">SC</button>
+        <button data-flag="green" class="g">GREEN</button>
+      </div>
+      <h2>RACE CONTROL LOG</h2>
+      <div id="log" class="log"></div>
+    </aside>
+  </main>
+
+  <dialog id="penaltyDlg">
+    <form method="dialog" id="penaltyForm">
+      <h3>ISSUE PENALTY</h3>
+      <p id="penaltyIncident" class="hint"></p>
+      <label>Driver <select name="car" required></select></label>
+      <label>Penalty
+        <select name="type">
+          <option value="warning">Warning</option>
+          <option value="black-white">Black and white flag</option>
+          <option value="time" selected>Time penalty</option>
+          <option value="drive-through">Drive-through</option>
+          <option value="stop-go">Stop-go</option>
+          <option value="positions">Grid / position drop</option>
+          <option value="dsq">Disqualification</option>
+        </select>
+      </label>
+      <label id="secondsRow">Seconds <input type="number" name="seconds" min="1" max="300" value="5"></label>
+      <label id="lapsRow">Laps to serve <input type="number" name="laps" min="1" max="10"></label>
+      <label>Reason <input name="reason" maxlength="80" list="reasons" placeholder="Causing a collision"></label>
+      <datalist id="reasons">
+        <option value="Causing a collision"><option value="Track limits"><option value="Unsafe rejoin">
+        <option value="Overtaking under yellow"><option value="Speeding under FCY / VSC / safety car"><option value="Ignoring blue flags">
+        <option value="Leaving the track and gaining an advantage"><option value="Pit lane infringement"><option value="Jump start">
+        <option value="Unsportsmanlike behaviour"><option value="Forcing another driver off the track">
+      </datalist>
+      <div class="row end"><button value="cancel" formnovalidate>CANCEL</button><button value="ok" class="primary">ISSUE</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="steward.js"></script>
+</body>
+</html>

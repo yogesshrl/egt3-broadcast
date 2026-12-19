@@ -1,0 +1,21 @@
+node_modules/
+dist/
+
+# what the hub writes when it runs from source
+server/logs/
+server/telemetry/
+server/racecontrol/
+server/racecontrol-settings.json
+server/sponsors/
+server/sponsors.json
+server/director.json
+
+# never commit these
+*.acreplay
+.env
+*.log
+
+# video tool leftovers
+stingers/**/.hyperframes/
+stingers/**/AGENTS.md
+stingers/**/CLAUDE.md

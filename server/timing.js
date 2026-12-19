@@ -1,0 +1,500 @@
+// Timing engine: turns raw bridge frames into broadcast state (order, gaps, sectors, events).
+// Everything here is pure data in / data out, so it can be tested without AC.
+
+export const SessionKind = { 1: 'PRACTICE', 2: 'QUALIFYING', 3: 'RACE', 4: 'HOTLAP' };
+export const Flag = { NONE: 0, START: 1, YELLOW: 2, BLACK: 5, PENALTY: 8, BLUE: 12, CHEQUERED: 13, WHITE: 14 };
+
+const CHECKPOINTS = 200;        // timing lines per lap for live race gaps
+const KEEP_LAPS = 3;            // how many laps of crossings to keep per car
+const OVERTAKE_CONFIRM = 1500;  // ms a position change must hold before we call it
+const BATTLE_GAP = 1.0;         // s interval that counts as a battle
+const BATTLE_HOLD = 6000;       // ms the gap must stay under BATTLE_GAP
+const BATTLE_REANNOUNCE = 60000;
+
+export class RaceState {
+  constructor(emit = () => {}) {
+    this.emit = emit;
+    this.track = null;
+    this.meta = new Map();
+    this.server = '';
+    this.sharedNumber = false; // every car has the same number (entry list without skins set up)
+    this.fromReplay = false;   // AC was already in a replay when we connected: the replay is what we're timing
+    this.held = false;         // a replay is open during a live session: last live standings are kept
+    this.pausedMs = 0;         // AC clock time the race stood still for (offline, a replay pauses it)
+    this.resetSession();
+  }
+
+  resetSession() {
+    this.sessionKey = null;
+    this.lastClock = null;
+    this.cars = new Map();
+    this.sessionBest = 0;
+    this.sessionBestCar = -1;
+    this.bestSectors = [];
+    this.flag = null;
+    this.winnerAnnounced = false;
+    this.started = false;
+    this.battles = new Map();
+    this.battleAnnounced = new Map();
+    this.rows = [];
+    this.lastLive = null;
+    this.recentOvertakes = [];
+  }
+
+  // ------------------------------------------------------------------ inputs
+
+  ingestTrack(msg) {
+    msg.name = clean(msg.name);
+    // another track: AC was restarted, so whatever we were holding is over
+    if (this.track && (this.track.id !== msg.id || this.track.layout !== msg.layout)) { this.resetSession(); this.held = false; }
+    this.track = msg;
+    this.emit('track', msg);
+  }
+
+  ingestMeta(msg) {
+    this.server = msg.server || '';
+    for (const c of msg.cars || []) this.meta.set(c.i, c);
+    const numbers = [...this.meta.values()].map((c) => clean(String(c.number ?? '')));
+    this.sharedNumber = numbers.length > 1 && numbers.every((n) => n === numbers[0]);
+    this.refreshBestSectors();
+  }
+
+  refreshBestSectors() {
+    const best = [];
+    for (const m of this.meta.values()) {
+      (m.bestSplits || []).forEach((v, k) => {
+        if (v > 0 && (!best[k] || v < best[k])) best[k] = v;
+      });
+    }
+    this.bestSectors = best;
+  }
+
+  /**
+   * A replay opened during a live session shows old laps and has no session clock. Those frames are skipped, so the
+   * standings stay as they were and nothing is announced twice. Returns false for a skipped frame.
+   */
+  ingestLive(msg) {
+    const s = msg.session;
+    if (s.replay) {
+      if (this.sessionKey === null) this.fromReplay = true;
+      if (!this.fromReplay) { this.held = true; this.heldCam = msg.cam; return false; }
+    } else if (this.fromReplay) {
+      this.fromReplay = false;
+      this.resetSession();
+    }
+    if (this.held) this.resume(msg);
+    msg.t -= this.pausedMs;
+
+    const t = msg.t;
+    const key = `${s.index}|${s.kind}`;
+
+    // Session change: index/type changed, the session clock jumped backwards, or most cars' lap counts went down.
+    let changed = this.sessionKey !== null && this.sessionKey !== key;
+    if (!changed && this.lastClock !== null && s.clock + 5000 < this.lastClock) changed = true;
+    if (!changed && this.lastLive && msg.cars.length > 1) {
+      let down = 0;
+      for (const c of msg.cars) {
+        const m = this.cars.get(c.i);
+        if (m && c.lap < m.lap) down++;
+      }
+      if (down > msg.cars.length / 2) changed = true;
+    }
+    if (changed || this.sessionKey === null) {
+      const fresh = this.sessionKey !== null;
+      this.resetSession();
+      this.sessionKey = key;
+      if (fresh) this.emit('event', { kind: 'session', session: this.sessionInfo(s) });
+    }
+    this.lastClock = s.clock;
+    if (msg.jump) this.skipped();
+
+    const isRace = s.kind === 3;
+    if (isRace && s.started && !this.started) this.captureGrid(msg.cars);
+    this.started = s.started;
+
+    for (const c of msg.cars) this.updateCar(c, t, s);
+
+    this.rows = this.order(msg, isRace);
+    if (isRace) this.raceGaps(t);
+    else this.bestLapGaps();
+
+    if (isRace && s.started) {
+      this.detectOvertakes(t);
+      this.detectBattles(t);
+    }
+
+    if (this.flag !== null && this.flag !== s.flag) {
+      this.emit('event', { kind: 'flag', flag: s.flag, car: s.flagCar >= 0 ? this.label(s.flagCar) : null });
+    }
+    this.flag = s.flag;
+
+    if (isRace && !this.winnerAnnounced && this.rows[0] && this.rows[0].fin) {
+      this.winnerAnnounced = true;
+      this.emit('event', { kind: 'winner', car: this.label(this.rows[0].i), podium: this.rows.slice(0, 3).map((r) => this.label(r.i)) });
+    }
+
+    this.lastLive = msg;
+    return true;
+  }
+
+  /** Back from a replay. Offline the race stood still meanwhile; online it went on without us. */
+  resume(msg) {
+    this.held = false;
+    const before = this.lastLive;
+    if (!before) return;
+    const away = Math.max(0, msg.t - this.pausedMs - before.t);
+    const raced = Number.isFinite(msg.session.clock) && Number.isFinite(before.session.clock) ? msg.session.clock - before.session.clock : away;
+    const missed = Math.min(away, Math.max(0, raced));
+    this.pausedMs += away - missed;
+    if (missed < 1000) return;
+    msg.missedMs = missed;
+    for (const c of msg.cars) {
+      const m = this.cars.get(c.i);
+      if (!m) continue;
+      m.confirmedPos = 0; // passes we didn't see aren't announced
+      m.pendingPos = 0;
+      m.pitUnsure = m.inPit || c.pit; // neither are pit stops we can't time
+    }
+    this.battles.clear();
+  }
+
+  /** Someone moved the slider of a replay: what changed in between isn't news, and gaps are timed afresh. */
+  skipped() {
+    for (const m of this.cars.values()) {
+      m.confirmedPos = 0;
+      m.pendingPos = 0;
+      m.lastCp = null;
+      m.seen = false; // laps done in between aren't announced as fastest laps
+      m.pitUnsure = true;
+    }
+    this.battles.clear();
+  }
+
+  // ------------------------------------------------------------------ per car memory
+
+  carMem(i) {
+    let m = this.cars.get(i);
+    if (!m) {
+      m = {
+        seen: false, lap: 0, best: 0, progress: 0, lastCp: null, lastT: 0,
+        cross: new Map(), inPit: false, pitEnter: 0, boxStart: 0, boxMs: 0, pitCount: 0, stintLap: 0,
+        confirmedPos: 0, pendingPos: 0, pendingSince: 0, gridPos: 0, laps: [], lastSec: 0, frozen: null,
+      };
+      this.cars.set(i, m);
+    }
+    return m;
+  }
+
+  updateCar(c, t, s) {
+    const m = this.carMem(c.i);
+    const isRace = s.kind === 3;
+
+    // Absolute progress in laps. On the grid, cars sit just behind the line with lap 0.
+    let progress = c.lap + c.spl;
+    if (c.prog !== undefined) progress = c.prog; // replay files say it outright (replay.js)
+    else if (isRace && c.lap === 0 && (c.grid ?? c.spl > 0.5)) progress = c.spl - 1;
+
+    // Checkpoint crossings for live gaps (interpolated when several are crossed between frames).
+    const cp = Math.floor(progress * CHECKPOINTS);
+    if (m.lastCp === null || cp < m.lastCp - 2 || cp - m.lastCp > CHECKPOINTS / 2) {
+      // first sight, teleport to pits, or a jump we can't trust: start timing again from here
+      m.cross.clear();
+      m.cross.set(cp, t);
+      m.lastCp = cp;
+    } else if (cp > m.lastCp) {
+      // Crossing time from where the car really was on both frames, not just which frame saw it:
+      // frames arrive every ~100 ms, and gaps need to be better than that.
+      const p0 = m.progress, dp = progress - p0;
+      for (let k = m.lastCp + 1; k <= cp; k++) {
+        const f = dp > 0 ? Math.min(1, Math.max(0, (k / CHECKPOINTS - p0) / dp)) : 1;
+        m.cross.set(k, m.lastT + (t - m.lastT) * f);
+      }
+      for (const k of m.cross.keys()) {
+        if (k < cp - KEEP_LAPS * CHECKPOINTS) m.cross.delete(k);
+        else break;
+      }
+      m.lastCp = cp;
+    }
+    // a tiny step backwards (spline jitter) keeps the last checkpoint
+    m.lastT = t;
+    m.progress = progress;
+
+    // Laps completed: keep a short history for the driver card.
+    if (m.seen && c.lap > m.lap && c.last > 0) {
+      m.laps.push({ lap: c.lap, ms: c.last, ok: c.lastOk, sectors: c.lastSplits });
+      if (m.laps.length > 6) m.laps.shift();
+    }
+
+    // Sector just completed: overall best sector check.
+    if (m.seen && c.sec !== m.lastSec) {
+      const done = c.sec > m.lastSec ? m.lastSec : null; // wrapping to 0 is handled by the lap entry
+      if (done !== null) {
+        const v = c.splits[done];
+        if (v > 0 && (!this.bestSectors[done] || v < this.bestSectors[done])) this.bestSectors[done] = v;
+      }
+    }
+    m.lastSec = c.sec;
+
+    // Pit lane.
+    if (c.pit && !m.inPit) {
+      m.inPit = true;
+      m.pitEnter = t;
+      m.boxMs = 0;
+      m.boxStart = 0;
+    }
+    if (m.inPit) {
+      if (c.box && !m.boxStart) m.boxStart = t;
+      if (!c.box && m.boxStart) { m.boxMs += t - m.boxStart; m.boxStart = 0; }
+    }
+    if (!c.pit && m.inPit) {
+      m.inPit = false;
+      if (m.boxStart) { m.boxMs += t - m.boxStart; m.boxStart = 0; }
+      if (m.seen && isRace && s.started) {
+        m.pitCount++;
+        m.stintLap = c.lap;
+        if (!m.pitUnsure) this.emit('event', { kind: 'pit', car: this.label(c.i), laneMs: t - m.pitEnter, boxMs: m.boxMs, stops: m.pitCount });
+      }
+      m.pitUnsure = false;
+    }
+
+    // Best laps.
+    if (c.best > 0 && (m.best === 0 || c.best < m.best)) {
+      const beatsSession = this.sessionBest === 0 || c.best < this.sessionBest;
+      if (m.seen && beatsSession) {
+        this.emit('event', {
+          kind: 'fastest',
+          car: this.label(c.i),
+          ms: c.best,
+          prevMs: this.sessionBest || null,
+          prevCar: this.sessionBestCar >= 0 ? this.label(this.sessionBestCar) : null,
+          sectors: c.last === c.best ? c.lastSplits : (this.meta.get(c.i)?.bestLapSplits || []),
+          session: s.kind,
+        });
+      }
+      m.best = c.best;
+    }
+    if (c.best > 0 && (this.sessionBest === 0 || c.best < this.sessionBest)) {
+      this.sessionBest = c.best;
+      this.sessionBestCar = c.i;
+    }
+
+    m.lap = c.lap;
+    m.seen = true;
+  }
+
+  captureGrid(cars) {
+    for (const c of cars) this.carMem(c.i).gridPos = c.start ?? c.pos; // replay files know the real grid (replay.js)
+  }
+
+  // ------------------------------------------------------------------ order and gaps
+
+  order(msg, isRace) {
+    const live = msg.cars.filter((c) => c.con || c.fin || c.lap > 0);
+    if (isRace) {
+      live.sort((a, b) => a.pos - b.pos);
+    } else {
+      live.sort((a, b) => {
+        if (a.best > 0 && b.best > 0) return a.best - b.best;
+        if (a.best > 0) return -1;
+        if (b.best > 0) return 1;
+        return a.pos - b.pos;
+      });
+    }
+    return live.map((c, k) => ({ ...c, place: k + 1 }));
+  }
+
+  gapBetween(me, other) {
+    const a = this.cars.get(me.i);
+    const b = this.cars.get(other.i);
+    if (!a || !b) return null;
+    const laps = Math.floor(b.progress - a.progress);
+    if (laps >= 1) return { laps };
+    const ta = a.cross.get(a.lastCp);
+    const tb = b.cross.get(a.lastCp);
+    if (ta === undefined || tb === undefined) return null;
+    return { s: Math.max(0, (ta - tb) / 1000) };
+  }
+
+  raceGaps() {
+    const leader = this.rows[0];
+    this.rows.forEach((r, k) => {
+      const m = this.cars.get(r.i);
+      if (k === 0) { r.gap = null; r.int = null; return; }
+      if (r.fin && m.frozen) { r.gap = m.frozen.gap; r.int = m.frozen.int; return; }
+      r.gap = this.gapBetween(r, leader);
+      r.int = this.gapBetween(r, this.rows[k - 1]);
+      if (r.fin) m.frozen = { gap: r.gap, int: r.int };
+    });
+  }
+
+  bestLapGaps() {
+    const leader = this.rows[0];
+    this.rows.forEach((r, k) => {
+      if (k === 0 || !(r.best > 0) || !(leader.best > 0)) { r.gap = null; r.int = null; return; }
+      r.gap = { s: (r.best - leader.best) / 1000 };
+      const ahead = this.rows[k - 1];
+      r.int = ahead.best > 0 ? { s: (r.best - ahead.best) / 1000 } : null;
+    });
+  }
+
+  // ------------------------------------------------------------------ race events
+
+  detectOvertakes(t) {
+    for (const r of this.rows) {
+      const m = this.cars.get(r.i);
+      if (!m.confirmedPos) { m.confirmedPos = r.place; continue; }
+      if (r.place === m.confirmedPos) { m.pendingPos = 0; continue; }
+      if (m.pendingPos !== r.place) { m.pendingPos = r.place; m.pendingSince = t; continue; }
+      if (t - m.pendingSince < OVERTAKE_CONFIRM) continue;
+
+      const from = m.confirmedPos;
+      m.confirmedPos = r.place;
+      m.pendingPos = 0;
+      const victim = this.rows[r.place]; // the car now right behind
+      if (r.place < from && !r.pit && victim && !victim.pit && r.lap > 0) {
+        const ev = { kind: 'overtake', car: this.label(r.i), victim: this.label(victim.i), pos: r.place, from, at: t };
+        this.recentOvertakes.push(ev);
+        if (this.recentOvertakes.length > 10) this.recentOvertakes.shift();
+        this.emit('event', ev);
+      }
+    }
+  }
+
+  detectBattles(t) {
+    const live = new Set();
+    for (let k = 1; k < this.rows.length; k++) {
+      const b = this.rows[k];
+      const a = this.rows[k - 1];
+      if (!b.int || b.int.s === undefined || b.int.s > BATTLE_GAP || a.pit || b.pit || a.fin || b.fin) continue;
+      const key = `${a.i}-${b.i}`;
+      live.add(key);
+      let st = this.battles.get(key);
+      if (!st) { st = { since: t }; this.battles.set(key, st); }
+      st.pos = a.place;
+      st.a = a.i;
+      st.b = b.i;
+      st.gap = b.int.s;
+      // announcement memory survives the pair briefly dropping out of range, so a battle hovering
+      // around 1.0 s doesn't fire again and again
+      const said = this.battleAnnounced.get(key) ?? -Infinity;
+      if (t - st.since >= BATTLE_HOLD && t - said > BATTLE_REANNOUNCE) {
+        this.battleAnnounced.set(key, t);
+        this.emit('event', { kind: 'battle', pos: a.place, a: this.label(a.i), b: this.label(b.i), gap: b.int.s });
+      }
+    }
+    for (const key of [...this.battles.keys()]) if (!live.has(key)) this.battles.delete(key);
+  }
+
+  activeBattles(t) {
+    return [...this.battles.values()]
+      .filter((b) => t - b.since >= BATTLE_HOLD)
+      .sort((x, y) => x.pos - y.pos)
+      .map((b) => ({ pos: b.pos, a: b.a, b: b.b, gap: b.gap }));
+  }
+
+  // ------------------------------------------------------------------ output
+
+  label(i) {
+    const m = this.meta.get(i) || {};
+    const name = clean(m.name) || `Car ${i + 1}`;
+    return { i, name, code: driverCode(name), number: this.sharedNumber ? '' : clean(String(m.number ?? '')), team: clean(m.team), nation: clean(m.nation) };
+  }
+
+  sessionInfo(s) {
+    return {
+      ...s,
+      label: SessionKind[s.kind] || 'SESSION',
+      currentLap: s.kind === 3 ? Math.min(s.laps || Infinity, (this.rows[0]?.lap ?? 0) + 1) : null,
+    };
+  }
+
+  sectorState(v, k, personal) {
+    if (!(v > 0)) return null;
+    if (this.bestSectors[k] && v <= this.bestSectors[k]) return 'p';
+    if (personal && personal[k] > 0 && v <= personal[k]) return 'g';
+    return 'y';
+  }
+
+  snapshot() {
+    const live = this.lastLive;
+    if (!live) return null;
+    const isRace = live.session.kind === 3;
+    const rows = this.rows.map((r) => {
+      const m = this.cars.get(r.i);
+      const meta = this.meta.get(r.i) || {};
+      const personal = meta.bestSplits || [];
+      const nSec = Math.max(this.track?.splits?.length || 0, r.splits.length, 1);
+      const sectors = [];
+      for (let k = 0; k < nSec; k++) {
+        const done = k < r.sec;
+        const v = done ? r.splits[k] : 0;
+        sectors.push({ ms: v || 0, c: done ? this.sectorState(v, k, personal) : null, live: k === r.sec });
+      }
+      return {
+        ...this.label(r.i),
+        place: r.place,
+        car: clean(meta.car),
+        brand: clean(meta.brand),
+        tyre: clean(meta.tyre),
+        best: r.best,
+        last: r.last,
+        lastOk: r.lastOk,
+        lapMs: r.lt,
+        lap: r.lap,
+        gap: r.gap ?? null,
+        int: r.int ?? null,
+        pit: r.pit,
+        box: r.box,
+        pitCount: m.pitCount,
+        stintLaps: isRace ? Math.max(0, r.lap - m.stintLap) : null,
+        pitMs: m.inPit ? live.t - m.pitEnter : null,
+        sectors,
+        laps: m.laps,
+        spl: r.spl,
+        x: r.x,
+        z: r.z,
+        spd: r.spd,
+        fin: r.fin,
+        out: !r.con,
+        ret: r.ret,
+        fastest: r.i === this.sessionBestCar,
+        gained: isRace && m.gridPos ? m.gridPos - r.place : null,
+        grid: m.gridPos || null,
+      };
+    });
+    return {
+      type: 'state',
+      t: live.t,
+      server: this.server,
+      track: this.track ? { name: this.track.name, layout: this.track.layout, lengthM: this.track.lengthM } : null,
+      session: this.sessionInfo(live.session),
+      held: this.held,
+      weather: live.weather,
+      focus: live.focus,
+      cam: (this.held && this.heldCam) || live.cam || null,
+      rows,
+      battles: this.activeBattles(live.t),
+      sessionBest: this.sessionBest ? { ms: this.sessionBest, car: this.label(this.sessionBestCar) } : null,
+      bestSectors: this.bestSectors,
+      bridgeError: live.err || null,
+    };
+  }
+}
+
+// Names come from online entry lists that players control, and overlays render them as HTML (OBS and the
+// in-game browser), so markup characters are dropped at the source.
+export function clean(s) {
+  return String(s ?? '').replace(/[<>&"'`]/g, '').trim().slice(0, 64);
+}
+
+// "Kabir Solanki" -> "SOL", "Neel S V" -> "NEE", "Milo" -> "MIL"
+export function driverCode(name) {
+  const parts = name.replace(/\(.*?\)/g, '').trim().split(/\s+/).filter(Boolean);
+  const pick = [...parts].reverse().find((p) => p.replace(/[^A-Za-z]/g, '').length >= 3) || parts[0] || 'CAR';
+  return pick.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase().padEnd(3, '-');
+}
+
+/** "#27 " in front of a name, or nothing when the car has no number of its own. */
+export function numTag(d) {
+  return d?.number ? `#${d.number} ` : '';
+}
