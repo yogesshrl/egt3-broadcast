@@ -30,6 +30,8 @@ We built it for **eGT3, the Indian National Racing Championship** 🇮🇳. It's
 
 ### Le Mans Ultimate (beta)
 
+*New, and so far only tested with a simulated race. Try it before you rely on it for an event.*
+
 1. Download `EGT3_Broadcast_LMU_v….zip` from the [latest release](https://github.com/yogesshrl/egt3-broadcast/releases/latest)
    and **unzip it anywhere** outside the game folder.
 2. Double-click **Start eGT3 for LMU**. The director page opens.
