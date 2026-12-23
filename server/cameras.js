@@ -115,7 +115,7 @@ export class CameraDirector {
       this.reset();
       Object.assign(this, { holdCar, holdShot, tvSet });
     } else if (ev.kind === 'overtake') {
-      this.moment({ kind: 'overtake', car: ev.car.i, rival: ev.victim.i, until: t + 7000, score: 80 + (ev.pos <= 3 ? 8 : 0), reason: `passed ${surname(ev.victim)} for P${ev.pos}` });
+      this.moment({ kind: 'overtake', car: ev.car.i, rival: ev.victim.i, until: t + 7000, score: 80 + (ev.pos <= 3 ? 8 : 0), reason: `passed ${surname(ev.victim)} for ${ev.cls ? `${ev.cls} ` : ''}P${ev.pos}` });
     } else if (ev.kind === 'fastest') {
       this.moment({ kind: 'fastest', car: ev.car.i, until: t + 8000, score: ev.session === 3 ? 60 : 84, reason: ev.session === 2 ? 'provisional pole' : 'fastest lap' });
     } else if (ev.kind === 'winner') {
@@ -213,7 +213,7 @@ export class CameraDirector {
         const key = `battle${b.a}-${b.b}`;
         // a fight that has had its time makes room for the next one
         const tired = this.cur?.key === key ? Math.max(0, (t - this.cur.storySince - 30000) / 1500) : 0;
-        add({ kind: 'battle', key, car: b.b, rival: b.a, score: 52 + (1 - Math.min(1, b.gap)) * 10 + 14 * front(a) + 8 * unseen(b.b) - Math.min(40, tired), reason: `battle for P${b.pos}` });
+        add({ kind: 'battle', key, car: b.b, rival: b.a, score: 52 + (1 - Math.min(1, b.gap)) * 10 + 14 * front(a) + 8 * unseen(b.b) - Math.min(40, tired), reason: `battle for ${b.cls ? `${b.cls} ` : ''}P${b.pos}` });
       }
       for (const r of rows) {
         if (usable(r) && r.pit && r.place <= 6 && r.pitMs !== null && r.pitMs < 40000 && !r.fin) add({ kind: 'pit', car: r.i, score: 48 + 4 * front(r), reason: 'pit stop' });
@@ -244,6 +244,7 @@ export class CameraDirector {
   available(id, cam) {
     if ((this.failed.get(id) || 0) >= 2) return false;
     if (!cam) return true;
+    if (Array.isArray(cam.only) && !cam.only.includes(id)) return false; // a game with fewer cameras
     if (id === 'tv') return cam.sets > 0;
     if (id === 'car') return cam.carCams > 0;
     if (id === 'free') return cam.free !== false;

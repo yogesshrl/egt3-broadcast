@@ -74,6 +74,10 @@ export function carHue(row) {
   return (n * 47) % 360;
 }
 
+// Same idea as the panels on the real cars: red prototypes, blue LMP2, green GT3.
+const CLASS_COLOURS = { HYPER: '#e10b1f', LMP2: '#1f6fe0', LMP3: '#8a3fd1', LMGT3: '#0a9a4a', GTE: '#d97a00' };
+export const classColour = (cls) => CLASS_COLOURS[cls] || '#59616e';
+
 /** "#27", or '' when the car has no number of its own (the server blanks a number every car shares). */
 export const carNo = (d) => (d?.number ? `#${d.number}` : '');
 

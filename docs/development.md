@@ -20,6 +20,20 @@
 - **The server has no login.** It listens on this PC only, unless phones and other PCs are allowed in the app window. It
   refuses connections that a browser makes from other websites (`server/origin.js`).
 
+## Le Mans Ultimate
+
+```
+ LMU shared memory -> egt3-lmu-reader.exe -> server/lmusource.js -> server/lmu.js -> the same track/meta/live messages as AC
+ LMU web interface (127.0.0.1:6397)  <->     server/lmusource.js    cameras, car numbers, first track map
+```
+- `lmu/LmuReader.cs` only copies the memory block the game publishes and hands over the bytes. `server/lmu.js` takes them
+  apart. The offsets were worked out from the header files in the game's `Support/SharedMemoryInterface` folder. Those may
+  not be redistributed, so they aren't in this repository. If an LMU update changes the layout, compare them there.
+- The track map is drawn from where cars drive, and kept in `data/lmu-tracks`.
+- The web interface isn't documented by the game's makers. Timing works without it.
+- Try it without the game: `node server.js --lmu demo` in `server/` runs a pretend 52-car, 3-class race.
+  `--demo 1,420` starts it 420 seconds in.
+
 ## Build the zip
 
 ```

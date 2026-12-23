@@ -10,7 +10,7 @@
   <b><a href="#install">Install</a></b> · <a href="#use-it">Use it</a> · <a href="#whats-inside">What's inside</a> · <a href="#problems">Problems?</a> · <a href="docs/guide.md">Full guide</a> · <a href="docs/development.md">For developers</a>
 </p>
 
-Make your Assetto Corsa races look like TV. eGT3 Broadcast adds live timing graphics, a camera director, race control and
+Make your Assetto Corsa and Le Mans Ultimate races look like TV. eGT3 Broadcast adds live timing graphics, a camera director, race control and
 telemetry, in the game and in OBS. One drag and drop installs all of it.
 
 We built it for **eGT3, the Indian National Racing Championship** 🇮🇳. It's free, and the code is open.
@@ -27,6 +27,18 @@ We built it for **eGT3, the Indian National Racing Championship** 🇮🇳. It's
 2. **Close Assetto Corsa.**
 3. **Drag the zip into Content Manager.** Open the menu (☰) at the top right and click **Install**.
 4. **Start a session.** The HUD appears by itself.
+
+### Le Mans Ultimate (beta)
+
+1. Download `EGT3_Broadcast_LMU_v….zip` from the [latest release](https://github.com/yogesshrl/egt3-broadcast/releases/latest)
+   and **unzip it anywhere** outside the game folder.
+2. Double-click **Start eGT3 for LMU**. The director page opens.
+3. Start the game and join a session, then add the [OBS source](#use-it).
+
+Nothing is installed in the game. Graphics show in OBS, not in the game itself. Race control lists incidents and
+penalties, but LMU has no way to send them to drivers, and no replay clips.
+
+### Assetto Corsa: first start
 
 The first time, CSP may need a moment to download its browser component. To check everything, move the mouse to the right
 edge of the screen and open **eGT3 Broadcast** from the app bar.

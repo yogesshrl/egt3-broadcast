@@ -22,7 +22,7 @@ const EXTRA_DEFAULTS = {
 
 const SECRET = [['discord', 'webhook'], ['obs', 'password'], ['relay', 'key']];
 
-export function createRaceControl({ race, dataDir, overlayDir, toBridge, bridgeUp, broadcast, broadcastStewards, logEvent, onIncident = () => {} }) {
+export function createRaceControl({ race, dataDir, overlayDir, toBridge, bridgeUp, offline = () => 'AC is not connected', broadcast, broadcastStewards, logEvent, onIncident = () => {} }) {
   const SETTINGS_FILE = path.join(dataDir, 'racecontrol-settings.json');
   const SESSION_DIR = path.join(dataDir, 'racecontrol');
   fs.mkdirSync(SESSION_DIR, { recursive: true });
@@ -204,7 +204,7 @@ export function createRaceControl({ race, dataDir, overlayDir, toBridge, bridgeU
   function watch({ incident, t, car, preroll }) {
     const inc = incident ? rc.reportOwner.get(incident) : null;
     if (incident && !inc) throw new Error('incident not found');
-    if (!bridgeUp()) throw new Error('AC is not connected');
+    if (!bridgeUp()) throw new Error(offline());
     toBridge({ type: 'replay', job: crypto.randomUUID(), t: inc ? inc.t : t, car: Number.isInteger(car) ? car : inc?.cars[0], preroll: preroll ?? settings.obs.preroll, cam: settings.obs.cam });
     if (inc && inc.status === 'new') rc.act({ action: 'decision', incident: inc.id, status: 'watching' });
   }
@@ -216,7 +216,7 @@ export function createRaceControl({ race, dataDir, overlayDir, toBridge, bridgeU
     const inc = rc.reportOwner.get(incidentId);
     if (!inc) throw new Error('incident not found');
     if (clipJob) throw new Error('a clip is already being recorded');
-    if (!bridgeUp()) throw new Error('AC is not connected');
+    if (!bridgeUp()) throw new Error(offline());
     clipJob = { incident: inc.id };
     changed();
     const o = settings.obs;
@@ -294,7 +294,7 @@ export function createRaceControl({ race, dataDir, overlayDir, toBridge, bridgeU
         case 'rc-chat': {
           const text = String(msg.text || '').trim().slice(0, 200);
           if (!text) throw new Error('empty command');
-          if (!bridgeUp()) throw new Error('AC is not connected');
+          if (!bridgeUp()) throw new Error(offline());
           toBridge({ type: 'chat', text });
           rc.addLog({ kind: 'admin', text, by: settings.stewardName });
           return null;

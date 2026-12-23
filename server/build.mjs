@@ -7,6 +7,11 @@
 //       overlay/...                                      (OBS overlay, director panel, race control panel)
 //       driver/egt3-race-control.lua                     (CSP online script for drivers, served at /driver/...)
 //
+// and the Le Mans Ultimate package, a folder to unzip anywhere (LMU takes no in-game apps):
+//
+//   dist/EGT3_Broadcast_LMU_v<version>.zip
+//     EGT3-Broadcast-LMU/  Start eGT3 for LMU.cmd, server/ (egt3-server.exe, egt3-lmu-reader.exe), overlay/
+//
 // Usage: npm run build
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -88,5 +93,29 @@ step('zipping');
 const zip = `${PKG}.zip`;
 const bsdtar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'); // not Git's GNU tar
 execFileSync(bsdtar, ['-a', '-c', '-f', zip, '-C', PKG, 'assettocorsa', 'README.txt'], { stdio: 'inherit' });
+
+// 5. the same server for Le Mans Ultimate, with the small program that reads the game's shared memory.
+//    csc is the C# compiler every Windows has; the .NET it needs to run is part of Windows as well.
+step('building egt3-lmu-reader.exe');
+const reader = path.join(WORK, 'egt3-lmu-reader.exe');
+const csc = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+execFileSync(csc, ['/nologo', '/unsafe', '/optimize', '/platform:x64', `/out:${reader}`, path.join(ROOT, 'lmu', 'LmuReader.cs')], { stdio: 'inherit' });
+
+step('assembling the Le Mans Ultimate package');
+const LMU_PKG = path.join(DIST, `EGT3_Broadcast_LMU_v${version}`);
+const LMU_OUT = path.join(LMU_PKG, 'EGT3-Broadcast-LMU');
+fs.mkdirSync(path.join(LMU_OUT, 'server'), { recursive: true });
+fs.copyFileSync(exe, path.join(LMU_OUT, 'server', 'egt3-server.exe'));
+fs.copyFileSync(reader, path.join(LMU_OUT, 'server', 'egt3-lmu-reader.exe'));
+fs.cpSync(path.join(ROOT, 'overlay'), path.join(LMU_OUT, 'overlay'), { recursive: true });
+for (const f of ['Start eGT3 for LMU.cmd', 'README.txt']) {
+  fs.writeFileSync(path.join(LMU_OUT, f), fs.readFileSync(path.join(ROOT, 'lmu', f), 'utf8').replace(/\r?\n/g, '\r\n'));
+}
+fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(LMU_OUT, 'LICENSE.txt'));
+fs.copyFileSync(path.join(ROOT, 'THIRD_PARTY.md'), path.join(LMU_OUT, 'THIRD_PARTY.md'));
+fs.copyFileSync(path.join(ROOT, 'licenses', 'node-LICENSE.txt'), path.join(LMU_OUT, 'server', 'node-LICENSE.txt'));
+const lmuZip = `${LMU_PKG}.zip`;
+execFileSync(bsdtar, ['-a', '-c', '-f', lmuZip, '-C', LMU_PKG, 'EGT3-Broadcast-LMU'], { stdio: 'inherit' });
+
 fs.rmSync(WORK, { recursive: true, force: true });
-console.log(`\nDone: ${zip} (${(fs.statSync(zip).size / 1048576).toFixed(1)} MB)`);
+for (const z of [zip, lmuZip]) console.log(`\nDone: ${z} (${(fs.statSync(z).size / 1048576).toFixed(1)} MB)`);

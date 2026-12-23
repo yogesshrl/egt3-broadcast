@@ -21,6 +21,7 @@ export class RaceState {
     this.fromReplay = false;   // AC was already in a replay when we connected: the replay is what we're timing
     this.held = false;         // a replay is open during a live session: last live standings are kept
     this.pausedMs = 0;         // AC clock time the race stood still for (offline, a replay pauses it)
+    this.sectorBest = new Map(); // class -> best time per sector
     this.resetSession();
   }
 
@@ -30,13 +31,14 @@ export class RaceState {
     this.cars = new Map();
     this.sessionBest = 0;
     this.sessionBestCar = -1;
-    this.bestSectors = [];
+    this.classBest = new Map(); // class -> { ms, i }: cars of different classes don't race for the same fastest lap
     this.flag = null;
-    this.winnerAnnounced = false;
+    this.winners = new Set();
     this.started = false;
     this.battles = new Map();
     this.battleAnnounced = new Map();
     this.rows = [];
+    this.classes = [];   // the same rows, one list per class
     this.lastLive = null;
     this.recentOvertakes = [];
   }
@@ -60,13 +62,31 @@ export class RaceState {
   }
 
   refreshBestSectors() {
-    const best = [];
-    for (const m of this.meta.values()) {
-      (m.bestSplits || []).forEach((v, k) => {
-        if (v > 0 && (!best[k] || v < best[k])) best[k] = v;
-      });
+    this.sectorBest = new Map();
+    for (const m of this.meta.values()) (m.bestSplits || []).forEach((v, k) => this.noteSector(clean(m.cls), k, v));
+  }
+
+  noteSector(cls, k, v) {
+    if (!(v > 0)) return;
+    if (!this.sectorBest.has(cls)) this.sectorBest.set(cls, []);
+    const best = this.sectorBest.get(cls);
+    if (!best[k] || v < best[k]) best[k] = v;
+  }
+
+  // ------------------------------------------------------------------ classes (Le Mans Ultimate; AC has one, called '')
+
+  get multiClass() { return this.classes.length > 1; }
+
+  classOf(i) { return clean(this.meta.get(i)?.cls); }
+
+  /** The field in race order, one list per class. Just the one list when everybody is in the same class. */
+  groups() {
+    const by = new Map();
+    for (const r of this.rows) {
+      if (!by.has(r.cls)) by.set(r.cls, []);
+      by.get(r.cls).push(r);
     }
-    this.bestSectors = best;
+    return by.size > 1 ? [...by.values()] : [this.rows];
   }
 
   /**
@@ -115,7 +135,9 @@ export class RaceState {
     for (const c of msg.cars) this.updateCar(c, t, s);
 
     this.rows = this.order(msg, isRace);
-    if (isRace) this.raceGaps(t);
+    this.classes = this.groups();
+    for (const g of this.classes) g.forEach((r, k) => { r.cplace = k + 1; });
+    if (isRace) this.raceGaps();
     else this.bestLapGaps();
 
     if (isRace && s.started) {
@@ -124,13 +146,15 @@ export class RaceState {
     }
 
     if (this.flag !== null && this.flag !== s.flag) {
-      this.emit('event', { kind: 'flag', flag: s.flag, car: s.flagCar >= 0 ? this.label(s.flagCar) : null });
+      this.emit('event', { kind: 'flag', flag: s.flag, note: clean(s.flagNote), car: s.flagCar >= 0 ? this.label(s.flagCar) : null });
     }
     this.flag = s.flag;
 
-    if (isRace && !this.winnerAnnounced && this.rows[0] && this.rows[0].fin) {
-      this.winnerAnnounced = true;
-      this.emit('event', { kind: 'winner', car: this.label(this.rows[0].i), podium: this.rows.slice(0, 3).map((r) => this.label(r.i)) });
+    for (const g of isRace ? this.classes : []) {
+      const w = g[0];
+      if (!w?.fin || this.winners.has(w.cls)) continue;
+      this.winners.add(w.cls);
+      this.emit('event', { kind: 'winner', cls: this.classes.length > 1 ? w.cls : '', car: this.label(w.i), podium: g.slice(0, 3).map((r) => this.label(r.i)) });
     }
 
     this.lastLive = msg;
@@ -177,7 +201,7 @@ export class RaceState {
     if (!m) {
       m = {
         seen: false, lap: 0, best: 0, progress: 0, lastCp: null, lastT: 0,
-        cross: new Map(), inPit: false, pitEnter: 0, boxStart: 0, boxMs: 0, pitCount: 0, stintLap: 0,
+        cross: new Map(), off: false, inPit: false, pitEnter: 0, boxStart: 0, boxMs: 0, pitCount: 0, stintLap: 0,
         confirmedPos: 0, pendingPos: 0, pendingSince: 0, gridPos: 0, laps: [], lastSec: 0, frozen: null,
       };
       this.cars.set(i, m);
@@ -192,7 +216,8 @@ export class RaceState {
     // Absolute progress in laps. On the grid, cars sit just behind the line with lap 0.
     let progress = c.lap + c.spl;
     if (c.prog !== undefined) progress = c.prog; // replay files say it outright (replay.js)
-    else if (isRace && c.lap === 0 && (c.grid ?? c.spl > 0.5)) progress = c.spl - 1;
+    else if (isRace && c.lap === 0 && (c.grid ?? (c.spl > 0.5 && !m.off))) progress = c.spl - 1;
+    if (isRace && s.started && c.spl <= 0.5) m.off = true; // past the line: from here on lap 0 is a lap like any other
 
     // Checkpoint crossings for live gaps (interpolated when several are crossed between frames).
     const cp = Math.floor(progress * CHECKPOINTS);
@@ -229,8 +254,7 @@ export class RaceState {
     if (m.seen && c.sec !== m.lastSec) {
       const done = c.sec > m.lastSec ? m.lastSec : null; // wrapping to 0 is handled by the lap entry
       if (done !== null) {
-        const v = c.splits[done];
-        if (v > 0 && (!this.bestSectors[done] || v < this.bestSectors[done])) this.bestSectors[done] = v;
+        this.noteSector(this.classOf(c.i), done, c.splits[done]);
       }
     }
     m.lastSec = c.sec;
@@ -258,21 +282,24 @@ export class RaceState {
     }
 
     // Best laps.
+    const cls = this.classOf(c.i);
+    const record = this.classBest.get(cls);
     if (c.best > 0 && (m.best === 0 || c.best < m.best)) {
-      const beatsSession = this.sessionBest === 0 || c.best < this.sessionBest;
-      if (m.seen && beatsSession) {
+      if (m.seen && (!record || c.best < record.ms)) {
         this.emit('event', {
           kind: 'fastest',
+          cls: this.multiClass ? cls : '',
           car: this.label(c.i),
           ms: c.best,
-          prevMs: this.sessionBest || null,
-          prevCar: this.sessionBestCar >= 0 ? this.label(this.sessionBestCar) : null,
+          prevMs: record?.ms || null,
+          prevCar: record ? this.label(record.i) : null,
           sectors: c.last === c.best ? c.lastSplits : (this.meta.get(c.i)?.bestLapSplits || []),
           session: s.kind,
         });
       }
       m.best = c.best;
     }
+    if (c.best > 0 && (!record || c.best < record.ms)) this.classBest.set(cls, { ms: c.best, i: c.i });
     if (c.best > 0 && (this.sessionBest === 0 || c.best < this.sessionBest)) {
       this.sessionBest = c.best;
       this.sessionBestCar = c.i;
@@ -300,7 +327,7 @@ export class RaceState {
         return a.pos - b.pos;
       });
     }
-    return live.map((c, k) => ({ ...c, place: k + 1 }));
+    return live.map((c, k) => ({ ...c, place: k + 1, cls: this.classOf(c.i) }));
   }
 
   gapBetween(me, other) {
@@ -315,44 +342,44 @@ export class RaceState {
     return { s: Math.max(0, (ta - tb) / 1000) };
   }
 
+  /** gap and int: to the leader and the car ahead in the whole field. cgap and cint: the same within the class. */
   raceGaps() {
-    const leader = this.rows[0];
-    this.rows.forEach((r, k) => {
+    const pair = (list, k) => (k === 0 ? [null, null] : [this.gapBetween(list[k], list[0]), this.gapBetween(list[k], list[k - 1])]);
+    const set = (list, gap, int) => list.forEach((r, k) => { [r[gap], r[int]] = pair(list, k); });
+    set(this.rows, 'gap', 'int');
+    for (const g of this.classes) set(g, 'cgap', 'cint');
+    for (const r of this.rows) {
+      if (!r.fin) continue;
       const m = this.cars.get(r.i);
-      if (k === 0) { r.gap = null; r.int = null; return; }
-      if (r.fin && m.frozen) { r.gap = m.frozen.gap; r.int = m.frozen.int; return; }
-      r.gap = this.gapBetween(r, leader);
-      r.int = this.gapBetween(r, this.rows[k - 1]);
-      if (r.fin) m.frozen = { gap: r.gap, int: r.int };
-    });
+      if (m.frozen) Object.assign(r, m.frozen); // the gap at the flag is the result
+      else m.frozen = { gap: r.gap, int: r.int, cgap: r.cgap, cint: r.cint };
+    }
   }
 
   bestLapGaps() {
-    const leader = this.rows[0];
-    this.rows.forEach((r, k) => {
-      if (k === 0 || !(r.best > 0) || !(leader.best > 0)) { r.gap = null; r.int = null; return; }
-      r.gap = { s: (r.best - leader.best) / 1000 };
-      const ahead = this.rows[k - 1];
-      r.int = ahead.best > 0 ? { s: (r.best - ahead.best) / 1000 } : null;
-    });
+    const diff = (r, o) => (o && r !== o && r.best > 0 && o.best > 0 ? { s: (r.best - o.best) / 1000 } : null);
+    const set = (list, gap, int) => list.forEach((r, k) => { r[gap] = diff(r, list[0]); r[int] = r[gap] && diff(r, list[k - 1]); });
+    set(this.rows, 'gap', 'int');
+    for (const g of this.classes) set(g, 'cgap', 'cint');
   }
 
   // ------------------------------------------------------------------ race events
 
   detectOvertakes(t) {
-    for (const r of this.rows) {
+    // positions are those within the class: a prototype lapping a GT car is no overtake
+    for (const list of this.classes) for (const r of list) {
       const m = this.cars.get(r.i);
-      if (!m.confirmedPos) { m.confirmedPos = r.place; continue; }
-      if (r.place === m.confirmedPos) { m.pendingPos = 0; continue; }
-      if (m.pendingPos !== r.place) { m.pendingPos = r.place; m.pendingSince = t; continue; }
+      if (!m.confirmedPos) { m.confirmedPos = r.cplace; continue; }
+      if (r.cplace === m.confirmedPos) { m.pendingPos = 0; continue; }
+      if (m.pendingPos !== r.cplace) { m.pendingPos = r.cplace; m.pendingSince = t; continue; }
       if (t - m.pendingSince < OVERTAKE_CONFIRM) continue;
 
       const from = m.confirmedPos;
-      m.confirmedPos = r.place;
+      m.confirmedPos = r.cplace;
       m.pendingPos = 0;
-      const victim = this.rows[r.place]; // the car now right behind
-      if (r.place < from && !r.pit && victim && !victim.pit && r.lap > 0) {
-        const ev = { kind: 'overtake', car: this.label(r.i), victim: this.label(victim.i), pos: r.place, from, at: t };
+      const victim = list[r.cplace]; // the car now right behind
+      if (r.cplace < from && !r.pit && victim && !victim.pit && r.lap > 0) {
+        const ev = { kind: 'overtake', car: this.label(r.i), victim: this.label(victim.i), cls: this.multiClass ? r.cls : '', pos: r.cplace, from, at: t };
         this.recentOvertakes.push(ev);
         if (this.recentOvertakes.length > 10) this.recentOvertakes.shift();
         this.emit('event', ev);
@@ -362,24 +389,25 @@ export class RaceState {
 
   detectBattles(t) {
     const live = new Set();
-    for (let k = 1; k < this.rows.length; k++) {
-      const b = this.rows[k];
-      const a = this.rows[k - 1];
-      if (!b.int || b.int.s === undefined || b.int.s > BATTLE_GAP || a.pit || b.pit || a.fin || b.fin) continue;
+    for (const list of this.classes) for (let k = 1; k < list.length; k++) {
+      const b = list[k];
+      const a = list[k - 1];
+      if (!b.cint || b.cint.s === undefined || b.cint.s > BATTLE_GAP || a.pit || b.pit || a.fin || b.fin) continue;
       const key = `${a.i}-${b.i}`;
       live.add(key);
       let st = this.battles.get(key);
       if (!st) { st = { since: t }; this.battles.set(key, st); }
-      st.pos = a.place;
+      st.pos = a.cplace;
+      st.cls = this.multiClass ? a.cls : '';
       st.a = a.i;
       st.b = b.i;
-      st.gap = b.int.s;
+      st.gap = b.cint.s;
       // announcement memory survives the pair briefly dropping out of range, so a battle hovering
       // around 1.0 s doesn't fire again and again
       const said = this.battleAnnounced.get(key) ?? -Infinity;
       if (t - st.since >= BATTLE_HOLD && t - said > BATTLE_REANNOUNCE) {
         this.battleAnnounced.set(key, t);
-        this.emit('event', { kind: 'battle', pos: a.place, a: this.label(a.i), b: this.label(b.i), gap: b.int.s });
+        this.emit('event', { kind: 'battle', cls: st.cls, pos: a.cplace, a: this.label(a.i), b: this.label(b.i), gap: b.cint.s });
       }
     }
     for (const key of [...this.battles.keys()]) if (!live.has(key)) this.battles.delete(key);
@@ -389,7 +417,7 @@ export class RaceState {
     return [...this.battles.values()]
       .filter((b) => t - b.since >= BATTLE_HOLD)
       .sort((x, y) => x.pos - y.pos)
-      .map((b) => ({ pos: b.pos, a: b.a, b: b.b, gap: b.gap }));
+      .map((b) => ({ pos: b.pos, cls: b.cls, a: b.a, b: b.b, gap: b.gap }));
   }
 
   // ------------------------------------------------------------------ output
@@ -408,9 +436,10 @@ export class RaceState {
     };
   }
 
-  sectorState(v, k, personal) {
+  sectorState(v, k, personal, cls) {
     if (!(v > 0)) return null;
-    if (this.bestSectors[k] && v <= this.bestSectors[k]) return 'p';
+    const best = this.sectorBest.get(cls)?.[k];
+    if (best && v <= best) return 'p';
     if (personal && personal[k] > 0 && v <= personal[k]) return 'g';
     return 'y';
   }
@@ -428,11 +457,15 @@ export class RaceState {
       for (let k = 0; k < nSec; k++) {
         const done = k < r.sec;
         const v = done ? r.splits[k] : 0;
-        sectors.push({ ms: v || 0, c: done ? this.sectorState(v, k, personal) : null, live: k === r.sec });
+        sectors.push({ ms: v || 0, c: done ? this.sectorState(v, k, personal, r.cls) : null, live: k === r.sec });
       }
       return {
         ...this.label(r.i),
         place: r.place,
+        cls: r.cls,
+        cplace: r.cplace,
+        cgap: r.cgap ?? null,
+        cint: r.cint ?? null,
         car: clean(meta.car),
         brand: clean(meta.brand),
         tyre: clean(meta.tyre),
@@ -457,13 +490,15 @@ export class RaceState {
         fin: r.fin,
         out: !r.con,
         ret: r.ret,
-        fastest: r.i === this.sessionBestCar,
+        fastest: r.i === this.classBest.get(r.cls)?.i,
         gained: isRace && m.gridPos ? m.gridPos - r.place : null,
         grid: m.gridPos || null,
       };
     });
     return {
       type: 'state',
+      game: live.game || 'ac',
+      classes: this.multiClass ? this.classes.map((g) => g[0].cls) : [],
       t: live.t,
       server: this.server,
       track: this.track ? { name: this.track.name, layout: this.track.layout, lengthM: this.track.lengthM } : null,
@@ -475,7 +510,6 @@ export class RaceState {
       rows,
       battles: this.activeBattles(live.t),
       sessionBest: this.sessionBest ? { ms: this.sessionBest, car: this.label(this.sessionBestCar) } : null,
-      bestSectors: this.bestSectors,
       bridgeError: live.err || null,
     };
   }

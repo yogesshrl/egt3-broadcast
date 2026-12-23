@@ -75,6 +75,8 @@
       button { padding: 11px 12px; }
       section { flex: none !important; }
     }
+    .row[hidden] { display: none; }
+    .cls { font: 700 10px/1 'Chakra Petch'; letter-spacing: .06em; color: #fff; padding: 3px 5px; border-radius: 2px; margin-right: 7px; }
     .err { color: #ff6b6b; padding: 0 14px 10px; font-size: 13px; }
   </style>
 </head>
@@ -83,7 +85,7 @@
     <img src="assets/egt3-mark.png" alt="eGT3">
     <h1>DIRECTOR</h1>
     <span id="session" style="font:700 15px 'Chakra Petch';letter-spacing:.06em"></span>
-    <div class="status"><span><i class="dot" id="feedDot"></i>SERVER</span><span><i class="dot" id="bridgeDot"></i>AC BRIDGE</span><a href="/telemetry" style="color:var(--text);text-decoration:none;border:1px solid #333a45;padding:6px 10px;margin-top:-6px">TELEMETRY</a><a href="/settings" style="color:var(--text);text-decoration:none;border:1px solid #333a45;padding:6px 10px;margin-top:-6px">SPONSORS &amp; SETTINGS</a></div>
+    <div class="status"><span><i class="dot" id="feedDot"></i>SERVER</span><span><i class="dot" id="bridgeDot"></i>GAME</span><a href="/telemetry" style="color:var(--text);text-decoration:none;border:1px solid #333a45;padding:6px 10px;margin-top:-6px">TELEMETRY</a><a href="/settings" style="color:var(--text);text-decoration:none;border:1px solid #333a45;padding:6px 10px;margin-top:-6px">SPONSORS &amp; SETTINGS</a></div>
   </header>
   <main>
     <div class="left">
@@ -100,7 +102,7 @@
           <div class="row"><label>AUTOMATIC</label><button id="autoCar">AUTO DRIVER</button><button id="autoShot">AUTO CAMERA</button><button id="incidents" title="The automatic driver cuts to contacts, spins, wall hits and stopped cars">SHOW INCIDENTS</button></div>
           <div class="row"><label>PACE</label><span id="paces"></span></div>
           <div class="row chips"><label>AUTO USES</label><span id="autoShots"></span></div>
-          <div class="row"><label>KEYS IN AC</label><button id="camKeys">NUMERIC KEYPAD</button><span class="hint">7 TV · 8 heli · 9 drone · 4 chase · 5 cockpit · 6 look back · 1 bonnet · 2 bumper · 3 F6 · 0 automatic on/off · + − car</span></div>
+          <div class="row" id="keysRow"><label>KEYS IN AC</label><button id="camKeys">NUMERIC KEYPAD</button><span class="hint">7 TV · 8 heli · 9 drone · 4 chase · 5 cockpit · 6 look back · 1 bonnet · 2 bumper · 3 F6 · 0 automatic on/off · + − car</span></div>
           <div class="err" id="camErr" style="padding:0"></div>
         </div>
       </section>
@@ -116,6 +118,7 @@
         <div class="controls">
           <div class="row"><label>WIDGETS</label><span id="toggles"></span></div>
           <div class="row"><label>TOWER</label><span id="modes"></span></div>
+          <div class="row" id="classRow" hidden><label>CLASS</label><span id="classes"></span></div>
           <div class="row"><label>TOWER SIZE</label><span id="sizes"></span></div>
           <div class="row"><label>DRIVER CARD</label><button id="unpin">FOLLOW CAMERA CAR</button></div>
           <div class="row"><label>SPONSORS</label><button id="sponsorBreak">SPONSOR BREAK (12 s)</button></div>

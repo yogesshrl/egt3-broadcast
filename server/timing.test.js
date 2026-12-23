@@ -136,3 +136,15 @@ test('a number every car shares is left out', () => {
   assert.equal(rs.label(0).number, '1');
   assert.equal(rs.label(1).number, '27');
 });
+
+test('gaps hold through the whole first lap, also where one car is past the middle of it', () => {
+  const rs = new RaceState();
+  const lap = 100000;
+  for (let t = 0; t < lap * 1.5; t += 100) {
+    const at = (p) => ({ spl: ((p % 1) + 1) % 1, lap: Math.max(0, Math.floor(p)) });
+    rs.ingestLive(frame(t, [car(0, { pos: 1, ...at(t / lap - 0.002) }), car(1, { pos: 2, ...at((t - 1000) / lap - 0.004) })], { started: true }));
+    if (t < 5000) continue;
+    const gap = rs.rows[1].int;
+    assert.ok(gap && gap.s > 0.9 && gap.s < 1.5, `at ${t}: ${JSON.stringify(gap)}`);
+  }
+});

@@ -1,6 +1,6 @@
 {
   "name": "egt3-broadcast-server",
-  "version": "0.7.3",
+  "version": "0.8.0",
   "private": true,
   "license": "MIT",
   "type": "module",

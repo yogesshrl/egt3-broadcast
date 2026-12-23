@@ -6,6 +6,7 @@
 //   http://host:9750/steward   race control (stewards)
 //   http://host:9750/telemetry telemetry of every car (/feed?role=telemetry adds the live values)
 //   http://host:9750/settings  sponsors, tower size, telemetry switch
+// With --lmu <egt3-lmu-reader.exe> it reads Le Mans Ultimate itself (lmusource.js) and no app in the game is needed.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +19,7 @@ import { createRaceControl } from './rcserver.js';
 import { Telemetry } from './telemetry.js';
 import { ReplayOrder } from './replay.js';
 import { sameSite } from './origin.js';
+import { startLmu } from './lmusource.js';
 
 // ------------------------------------------------------------------ config: CLI args > env > defaults
 // The AC app starts the packaged exe as:
@@ -48,6 +50,7 @@ const CAM_SETTINGS = new Set(['autoDirector', 'autoCamera', 'camPace', 'camShots
 const ui = {
   towerMode: 'auto',       // auto | interval | gap | best | last | pits
   towerSize: 100,          // timing tower (and header) size in %, 80-160
+  towerClass: 'all',       // all | a class name: which class the tower and results show (races with several classes)
   tower: true,
   map: true,
   driverCard: true,
@@ -68,7 +71,7 @@ const ui = {
 fs.mkdirSync(LOG_DIR, { recursive: true });
 try {
   const saved = JSON.parse(fs.readFileSync(UI_FILE, 'utf8'));
-  for (const k of Object.keys(ui)) if (k in saved && !CAM_SETTINGS.has(k) && k !== 'pinnedCar' && k !== 'results') ui[k] = saved[k];
+  for (const k of Object.keys(ui)) if (k in saved && !CAM_SETTINGS.has(k) && k !== 'pinnedCar' && k !== 'results' && k !== 'towerClass') ui[k] = saved[k];
   Object.assign(ui, cleanCamSettings(saved));
   ui.telemetry = ui.telemetry === true;
 } catch { /* first run */ }
@@ -161,7 +164,9 @@ const rcs = createRaceControl({
   dataDir: DATA_DIR,
   overlayDir: ROOT,
   toBridge,
-  bridgeUp: () => !!bridge,
+  // race control's messages, replays and clips go through the AC app; Le Mans Ultimate has no way in for them
+  bridgeUp: () => !!bridge && bridge.game !== 'lmu',
+  offline: () => (bridge?.game === 'lmu' ? 'Le Mans Ultimate has no way to do this from outside the game' : 'AC is not connected'),
   broadcast,
   broadcastStewards,
   logEvent,
@@ -321,7 +326,7 @@ httpServer.on('upgrade', (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => (p === '/bridge' ? onBridge(ws) : onFeed(ws, role === 'steward' || role === 'telemetry' ? role : 'viewer')));
 });
 
-function onBridge(ws) {
+function openBridge(ws) {
   if (bridge) bridge.close(4000, 'replaced by a newer bridge');
   bridge = ws;
   console.log('[bridge] connected');
@@ -331,26 +336,35 @@ function onBridge(ws) {
   camConfigSent = '';
   telemetrySent = '';
 
+}
+
+function bridgeMessage(msg) {
+  bridgeSeen = Date.now();
+  try {
+    if (telemetryMessage(msg) || rcs.onBridgeMessage(msg) || cameraRequest(msg)) return;
+    if (msg.type === 'live') liveFrame(msg);
+    else if (msg.type === 'meta') race.ingestMeta(msg);
+    else if (msg.type === 'track') race.ingestTrack(msg);
+  } catch (err) {
+    console.error('[timing] frame failed:', err);
+  }
+}
+
+function closeBridge(ws) {
+  if (bridge !== ws) return;
+  bridge = null;
+  console.log('[bridge] disconnected');
+  broadcast({ type: 'bridge', connected: false });
+}
+
+function onBridge(ws) {
+  openBridge(ws);
   ws.on('message', (data) => {
-    bridgeSeen = Date.now();
     let msg;
     try { msg = JSON.parse(data.toString()); } catch { return; }
-    try {
-      if (telemetryMessage(msg) || rcs.onBridgeMessage(msg) || cameraRequest(msg)) return;
-      if (msg.type === 'live') liveFrame(msg);
-      else if (msg.type === 'meta') race.ingestMeta(msg);
-      else if (msg.type === 'track') race.ingestTrack(msg);
-    } catch (err) {
-      console.error('[timing] frame failed:', err);
-    }
+    bridgeMessage(msg);
   });
-  ws.on('close', () => {
-    if (bridge === ws) {
-      bridge = null;
-      console.log('[bridge] disconnected');
-      broadcast({ type: 'bridge', connected: false });
-    }
-  });
+  ws.on('close', () => closeBridge(ws));
   ws.on('error', (err) => console.error('[bridge] error', err.message));
 }
 
@@ -432,6 +446,15 @@ alreadyRunning().then((running) => {
     process.exit(2);
   }
   httpServer.listen(PORT, HOST, () => {
+    if (arg('lmu')) {
+      startLmu({
+        ...(arg('lmu') === 'demo' // a pretend game: lmu-demo.js [speed] [seconds already raced]
+          ? { readerExe: process.execPath, readerArgs: [path.join(HERE, 'lmu-demo.js'), ...(arg('demo') || '1').split(',')] }
+          : { readerExe: path.resolve(arg('lmu')), readerArgs: arg('lmu-map') ? ['--map', arg('lmu-map')] : [] }),
+        dataDir: DATA_DIR, webPort: Number(arg('lmu-port')) || 6397,
+        hub: { open: openBridge, close: closeBridge, message: (m) => { if (bridge?.game === 'lmu') bridgeMessage(m); } },
+      });
+    }
     console.log(`eGT3 broadcast server on http://127.0.0.1:${PORT}  (overlay files: ${ROOT}, data: ${DATA_DIR})`);
     console.log(`  overlay   http://127.0.0.1:${PORT}/            (OBS browser source, 1920x1080)`);
     console.log(`  director  http://127.0.0.1:${PORT}/director`);

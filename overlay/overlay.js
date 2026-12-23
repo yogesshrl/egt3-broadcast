@@ -1,4 +1,4 @@
-import { connectFeed, fmtLap, fmtSector, fmtGap, fmtClock, splitName, carHue, carNo, el, setText } from './feed.js';
+import { connectFeed, fmtLap, fmtSector, fmtGap, fmtClock, splitName, carHue, carNo, classColour, el, setText } from './feed.js';
 
 // ------------------------------------------------------------------ setup
 
@@ -18,7 +18,7 @@ function fit() {
 addEventListener('resize', fit);
 fit();
 
-let ui = { tower: true, map: true, driverCard: true, battles: true, toasts: true, results: false, towerMode: 'auto', towerSize: 100, pinnedCar: null };
+let ui = { tower: true, map: true, driverCard: true, battles: true, toasts: true, results: false, towerMode: 'auto', towerSize: 100, towerClass: 'all', pinnedCar: null };
 let state = null;
 let track = null;
 let stateAt = 0;
@@ -52,7 +52,7 @@ function render() {
   // the results board takes the whole screen, so the tower and map step aside while it is up
   show($('tower'), allowed('tower') && ui.tower && !ui.results && !!state);
   // while AC plays a replay the standings are the last live ones, and where the cars were then means nothing
-  show($('map'), allowed('map') && ui.map && !ui.results && !!track && !state?.held);
+  show($('map'), allowed('map') && ui.map && !ui.results && !!track?.points?.length && !state?.held);
   show($('toasts'), allowed('toasts') && ui.toasts);
   show($('results'), allowed('results') && ui.results && !!state);
   if (!state) return;
@@ -67,6 +67,22 @@ function render() {
 
 const row = (i) => state.rows.find((r) => r.i === i);
 const isRace = () => state.session.kind === 3;
+
+// Several classes in one race (Le Mans Ultimate): positions and gaps mean the class, unless the whole field is shown.
+const multi = () => state.classes.length > 0;
+const shownClass = () => (multi() && state.classes.includes(ui.towerClass) ? ui.towerClass : null);
+const inClass = (cls) => state.rows.filter((r) => r.cls === cls);
+const posOf = (r) => (multi() ? r.cplace : r.place);
+const clsText = (cls) => (cls ? `${cls} ` : '');
+
+/** A field too long for the screen: the first `keep` rows stay, the rest takes turns. */
+function page(rows, max, keep, every = 10000) {
+  if (rows.length <= max) return rows;
+  const size = max - keep, rest = rows.length - keep, pages = Math.ceil(rest / size);
+  const k = Math.floor(Date.now() / every) % pages;
+  const from = keep + Math.min(k * size, rest - size); // the last page is full too
+  return [...rows.slice(0, keep), ...rows.slice(from, from + size)];
+}
 const dotted = (...parts) => parts.filter(Boolean).join(' · ');
 
 // ------------------------------------------------------------------ sponsors
@@ -163,31 +179,40 @@ function towerMode() {
 function makeRow() {
   const root = el('div', 'trow');
   const parts = {
-    pos: el('div', 'pos'), stripe: el('div', 'stripe'), num: el('div', 'num'),
+    pos: el('div', 'pos'), stripe: el('div', 'stripe'), cls: el('div', 'cls'), num: el('div', 'num'),
     name: el('div', 'name'), chips: el('div', 'chips'), val: el('div', 'val'),
   };
-  root.append(parts.pos, parts.stripe, parts.num, parts.name, parts.chips, parts.val);
+  root.append(parts.pos, parts.stripe, parts.cls, parts.num, parts.name, parts.chips, parts.val);
   return { root, ...parts, chipKey: '', nameKey: '' };
 }
 
-function towerValue(r, k, mode) {
+function towerValue(r, mode) {
+  const own = !!shownClass();
+  const k = (own ? r.cplace : r.place) - 1;
+  const gap = own ? r.cgap : r.gap, int = own ? r.cint : r.int;
   const race = isRace();
   if (mode === 'best') return { text: fmtLap(r.best), cls: r.fastest ? 'purple' : '' };
   if (mode === 'last') return { text: fmtLap(r.last), cls: r.last > 0 && !r.lastOk ? 'bad' : '' };
   if (mode === 'pits') return { text: r.pit ? (r.box ? 'IN BOX' : 'PIT LANE') : `${r.pitCount} STOP${r.pitCount === 1 ? '' : 'S'}`, cls: '' };
   if (k === 0) return race ? { text: 'LEADER', cls: 'lead' } : { text: fmtLap(r.best), cls: r.fastest ? 'purple' : '' };
   if (!race && !(r.best > 0)) return { text: 'NO TIME', cls: 'lead' };
-  const g = mode === 'gap' ? r.gap : (r.int || r.gap);
+  const g = mode === 'gap' ? gap : (int || gap);
   return { text: fmtGap(g), cls: '' };
 }
 
 function renderTower() {
   const mode = towerMode();
-  setText($('towerMode'), !isRace() && mode === 'gap' ? 'GAP TO P1' : MODE_LABEL[mode]);
+  const cls = shownClass();
+  setText($('towerMode'), clsText(cls) + (!isRace() && mode === 'gap' ? 'GAP TO P1' : MODE_LABEL[mode]));
+  renderLegend(cls);
+  // what fits between the header and the bottom of the picture
+  const scale = Math.min(160, Math.max(80, Number(ui.towerSize) || 100)) / 100;
+  const other = 76 + 26 + (multi() ? 24 : 0) + ($('partnerSlot').classList.contains('hidden') ? 0 : 48);
+  const rows = page(cls ? inClass(cls) : state.rows, Math.floor((1080 / scale - other - 14) / ROW), 5);
   const battleCars = new Set(state.battles.flatMap((b) => [b.a, b.b]));
   const box = $('towerRows');
   const seen = new Set();
-  state.rows.forEach((r, k) => {
+  rows.forEach((r, k) => {
     let e = rowEls.get(r.i);
     if (!e) {
       e = makeRow();
@@ -197,16 +222,20 @@ function renderTower() {
     }
     seen.add(r.i);
     e.root.style.transform = `translateY(${k * ROW}px)`;
-    e.root.classList.toggle('p1', k === 0);
+    e.root.classList.toggle('p1', (cls ? r.cplace : r.place) === 1);
     e.root.classList.toggle('focus', r.i === (ui.pinnedCar ?? state.focus));
     e.root.classList.toggle('out', r.out || r.ret);
     e.root.classList.toggle('battle', isRace() && battleCars.has(r.i));
-    setText(e.pos, String(r.place));
-    e.stripe.style.background = `hsl(${carHue(r)} 85% 55%)`;
+    setText(e.pos, String(cls ? r.cplace : r.place));
+    e.stripe.style.background = cls ? classColour(cls) : `hsl(${carHue(r)} 85% 55%)`;
+    // whole field: the class, by its colour, with the position in it
+    const badge = multi() && !cls;
+    e.root.classList.toggle('mixed', badge);
+    if (badge) { setText(e.cls, String(r.cplace)); e.cls.style.background = classColour(r.cls); }
     setText(e.num, String(r.number));
     e.num.classList.toggle('none', !r.number);
     setName(e, r.name);
-    const v = towerValue(r, k, mode);
+    const v = towerValue(r, mode);
     setText(e.val, v.text);
     e.val.className = `val ${v.cls}`;
 
@@ -222,8 +251,18 @@ function renderTower() {
     }
   });
   for (const [i, e] of rowEls) if (!seen.has(i)) { e.root.remove(); rowEls.delete(i); }
-  box.style.height = `${state.rows.length * ROW}px`;
+  box.style.height = `${rows.length * ROW}px`;
   for (const e of rowEls.values()) fitName(e);
+}
+
+let legendKey = '';
+function renderLegend(cls) {
+  const key = state.classes.join('|') + cls;
+  if (key === legendKey) return;
+  legendKey = key;
+  const node = $('classLegend');
+  show(node, multi() && !cls);
+  node.replaceChildren(...state.classes.map((c) => { const s = el('span', '', c); s.style.setProperty('--cls', classColour(c)); return s; }));
 }
 
 // Full name: first names regular, surname bold. Rebuilt only when the name changes.
@@ -261,6 +300,7 @@ function buildMap() {
   const svg = $('mapSvg');
   svg.replaceChildren();
   dots.clear();
+  mapProj = null;
   if (!track?.points?.length) return;
   const W = 400, H = 300, PAD = 22;
   let pts = track.points.map(([x, z]) => [x, z]);
@@ -290,7 +330,7 @@ function buildMap() {
     const nx = (-dy / l) * len, ny = (dx / l) * len;
     svg.append(mk('line', { x1: x1 - nx, y1: y1 - ny, x2: x1 + nx, y2: y1 + ny, class: cls }));
   };
-  (track.splits || []).forEach((f, k) => { if (k > 0) tick(f, 'sector-tick', 7); });
+  (track.splits || []).forEach((f, k) => { if (k > 0 && f > 0) tick(f, 'sector-tick', 7); });
   tick(0, 'sf', 9);
 
   const layer = mk('g', { id: 'dots' });
@@ -320,8 +360,9 @@ function syncDots() {
       dots.set(r.i, d);
     }
     d.tx = tx; d.ty = ty;
-    d.t.textContent = r.place;
-    d.g.setAttribute('class', `dot${r.place === 1 ? ' lead' : ''}${r.i === focus ? ' focus' : ''}${r.pit ? ' pit' : ''}`);
+    d.t.textContent = posOf(r);
+    d.g.firstChild.style.fill = multi() && r.i !== focus ? classColour(r.cls) : '';
+    d.g.setAttribute('class', `dot${posOf(r) === 1 ? (multi() ? ' first' : ' lead') : ''}${r.i === focus ? ' focus' : ''}${r.pit ? ' pit' : ''}`);
   }
   for (const [i, d] of dots) if (!seen.has(i)) { d.g.remove(); dots.delete(i); }
   // paint order: back markers first, leader and focused car on top
@@ -372,9 +413,13 @@ function renderCard() {
   card.car = r;
   if (!r) return;
   const { ref } = card;
-  const k = state.rows.indexOf(r);
-  setText(ref.pos, `P${r.place}`);
-  if (isRace() && r.gained) {
+  const rivals = multi() ? inClass(r.cls) : state.rows;
+  const k = rivals.indexOf(r);
+  setText(ref.pos, `P${posOf(r)}`);
+  if (multi()) {
+    setText(ref.delta, `P${r.place} OVERALL`);
+    ref.delta.className = '';
+  } else if (isRace() && r.gained) {
     setText(ref.delta, `${r.gained > 0 ? '▲' : '▼'} ${Math.abs(r.gained)} FROM P${r.grid}`);
     ref.delta.className = r.gained > 0 ? 'up' : 'down';
   } else {
@@ -385,11 +430,13 @@ function renderCard() {
   setText(ref.first, n.first);
   setText(ref.last, n.last);
   const tyre = (r.tyre.match(/\(([^)]+)\)/) || [])[1] || '';
-  const tags = [['no', carNo(r)], ['', r.nation], ['', r.car], ['', r.team], ['', tyre && `TYRE ${tyre}`], ['', r.pitCount ? `${r.pitCount} STOP${r.pitCount > 1 ? 'S' : ''}` : '']].filter((t) => t[1]);
+  const tags = [['cls', multi() && r.cls], ['no', carNo(r)], ['', r.nation], ['', r.car], ['', r.team], ['', tyre && `TYRE ${tyre}`], ['', r.pitCount ? `${r.pitCount} STOP${r.pitCount > 1 ? 'S' : ''}` : '']].filter((t) => t[1]);
   const key = tags.map((t) => t[1]).join('|');
   if (key !== card.tagsKey) {
     card.tagsKey = key;
     ref.tags.replaceChildren(...tags.map(([cls, text]) => el('span', cls, text)));
+    const badge = ref.tags.querySelector('.cls');
+    if (badge) badge.style.background = classColour(r.cls);
   }
   if (ref.sectors.children.length !== r.sectors.length) ref.sectors.replaceChildren(...r.sectors.map(() => el('div')));
   r.sectors.forEach((s, j) => {
@@ -401,10 +448,11 @@ function renderCard() {
   ref.best.className = r.fastest ? 'purple' : '';
   setText(ref.last2, fmtLap(r.last));
 
-  const ahead = state.rows[k - 1];
-  const behind = state.rows[k + 1];
-  ref.ahead.innerHTML = ahead ? `AHEAD <b>${splitName(ahead.name).last}</b> ${fmtGap(r.int, false)}` : (isRace() ? 'RACE <b>LEADER</b>' : 'PROVISIONAL <b>P1</b>');
-  ref.behind.innerHTML = behind ? `BEHIND <b>${splitName(behind.name).last}</b> ${fmtGap(behind.int, false)}` : '';
+  const ahead = rivals[k - 1];
+  const behind = rivals[k + 1];
+  const int = (x) => (multi() ? x.cint : x.int);
+  ref.ahead.innerHTML = ahead ? `AHEAD <b>${splitName(ahead.name).last}</b> ${fmtGap(int(r), false)}` : (isRace() ? `${multi() ? r.cls : 'RACE'} <b>LEADER</b>` : 'PROVISIONAL <b>P1</b>');
+  ref.behind.innerHTML = behind ? `BEHIND <b>${splitName(behind.name).last}</b> ${fmtGap(int(behind), false)}` : '';
 }
 
 // AC's lap clock keeps running for a car that sits in the garage or never took the start: show no time instead of 20:51.5
@@ -441,11 +489,11 @@ function renderBattle() {
   // label and pair change every frame; the sponsor tile is only rebuilt when the sponsor changes (no image flicker)
   if (!node.firstElementChild) node.innerHTML = '<div class="label"></div><div class="pair"></div><div class="spon"></div>';
   const [label, pair, spon] = node.children;
-  label.innerHTML = `BATTLE FOR<b>P${b.pos}</b>`;
+  label.innerHTML = `BATTLE FOR${b.cls ? ` ${b.cls}` : ''}<b>P${b.pos}</b>`;
   pair.innerHTML = `
-      <div class="drv"><small>${dotted(`P${a.place}`, carNo(a))}</small>${splitName(a.name).last}</div>
+      <div class="drv"><small>${dotted(`P${posOf(a)}`, carNo(a))}</small>${splitName(a.name).last}</div>
       <div class="gap">${b.gap.toFixed(3)}</div>
-      <div class="drv" style="text-align:right"><small>${dotted(`P${c.place}`, carNo(c))}</small>${splitName(c.name).last}</div>`;
+      <div class="drv" style="text-align:right"><small>${dotted(`P${posOf(c)}`, carNo(c))}</small>${splitName(c.name).last}</div>`;
   const key = segmentSponsor('battle')?.logo || '';
   if (key !== battleSponsorKey) {
     battleSponsorKey = key;
@@ -475,7 +523,7 @@ function renderFlagbar() {
   const f = state.held ? 0 : state.session.flag;
   if (f !== barFlag) { barSince = barFlag === null ? -Infinity : performance.now(); barFlag = f; }
   // AC leaves the start flag up for the whole race: green is only news for a few seconds
-  const cls = f === 1 && performance.now() - barSince > GREEN_MS ? '' : { 1: 'green', 2: 'yellow', 13: 'chequered', 14: 'white' }[f] || '';
+  const cls = f === 1 && performance.now() - barSince > GREEN_MS ? '' : { 1: 'green', 2: 'yellow', 13: 'chequered', 14: 'white', 100: 'red' }[f] || '';
   const node = $('flagbar');
   node.className = cls ? `on ${cls}` : '';
 }
@@ -489,21 +537,29 @@ function renderResults() {
   const head = race
     ? '<th>POS</th><th>DRIVER</th><th class="r">LAPS</th><th class="r">GAP</th><th class="r">BEST</th><th class="r">+/-</th>'
     : '<th>POS</th><th>DRIVER</th><th class="r">BEST LAP</th><th class="r">GAP</th><th class="r">LAPS</th>';
-  const line = (r, k) => {
+  // one class at a time, and no more than fits: with several classes or a very long field they take turns
+  const picked = shownClass();
+  const boards = (picked ? [picked] : multi() ? state.classes : [null]).flatMap((cls) => {
+    const list = cls ? inClass(cls) : state.rows;
+    return Array.from({ length: Math.ceil(list.length / 44) || 1 }, (_, p) => ({ cls, rows: list.slice(p * 44, p * 44 + 44) }));
+  });
+  const { cls, rows: shown } = boards[Math.floor(Date.now() / 12000) % boards.length];
+  const line = (r) => {
+    const place = cls ? r.cplace : r.place, toFirst = cls ? r.cgap : r.gap, k = place - 1;
     const n = splitName(r.name);
     const drv = `<td class="drv"><small>${carNo(r)}</small>${n.first ? n.first + ' ' : ''}<b>${n.last}</b></td>`;
     if (race) {
-      const gap = k === 0 ? (r.fin ? 'WINNER' : 'LEADER') : fmtGap(r.gap);
+      const gap = k === 0 ? (r.fin ? 'WINNER' : 'LEADER') : fmtGap(toFirst);
       const pm = r.gained ? `<td class="r ${r.gained > 0 ? 'up' : 'down'}">${r.gained > 0 ? '▲' : '▼'}${Math.abs(r.gained)}</td>` : '<td class="r">-</td>';
-      return `<tr><td class="pos">${r.place}</td>${drv}<td class="r">${r.lap}</td><td class="r">${gap}</td><td class="r ${r.fastest ? 'purple' : ''}">${fmtLap(r.best)}</td>${pm}</tr>`;
+      return `<tr><td class="pos">${place}</td>${drv}<td class="r">${r.lap}</td><td class="r">${gap}</td><td class="r ${r.fastest ? 'purple' : ''}">${fmtLap(r.best)}</td>${pm}</tr>`;
     }
-    return `<tr><td class="pos">${r.place}</td>${drv}<td class="r ${r.fastest ? 'purple' : ''}">${fmtLap(r.best)}</td><td class="r">${k === 0 ? '' : fmtGap(r.gap)}</td><td class="r">${r.lap}</td></tr>`;
+    return `<tr><td class="pos">${place}</td>${drv}<td class="r ${r.fastest ? 'purple' : ''}">${fmtLap(r.best)}</td><td class="r">${k === 0 ? '' : fmtGap(toFirst)}</td><td class="r">${r.lap}</td></tr>`;
   };
-  const rows = state.rows.map(line);
+  const rows = shown.map(line);
   const half = rows.length > 14 ? Math.ceil(rows.length / 2) : rows.length;
   const table = (part) => `<table><thead><tr>${head}</tr></thead><tbody>${part.join('')}</tbody></table>`;
   const body = half < rows.length ? `<div class="cols">${table(rows.slice(0, half))}${table(rows.slice(half))}</div>` : table(rows);
-  const title = race ? (s.finished || state.rows[0]?.fin ? 'RACE CLASSIFICATION' : 'RUNNING ORDER') : `${s.label} RESULTS`;
+  const title = clsText(cls) + (race ? (s.finished || state.rows[0]?.fin ? 'RACE CLASSIFICATION' : 'RUNNING ORDER') : `${s.label} RESULTS`);
   // table changes every frame; the sponsor footer is only rebuilt when the sponsor changes (no image flicker)
   if (!node.firstElementChild) node.innerHTML = '<div class="board"></div><div class="foot"></div>';
   const [board, foot] = node.children;
@@ -536,24 +592,25 @@ function onEvent(ev) {
     const title = ev.session === 2 ? 'PROVISIONAL POLE' : ev.session === 3 ? 'FASTEST LAP' : 'SESSION BEST';
     const sub = ev.prevMs ? `<b>-${((ev.prevMs - ev.ms) / 1000).toFixed(3)}</b> on ${splitName(ev.prevCar?.name).last}` : '';
     const secs = (ev.sectors || []).length ? `<div class="secs">${ev.sectors.map((v) => `<span>${fmtSector(v)}</span>`).join('')}</div>` : '';
-    toast('fastest', title, who(ev.car), fmtLap(ev.ms), sub, secs + presentedBy('fastest'), 8000);
+    toast('fastest', clsText(ev.cls) + title, who(ev.car), fmtLap(ev.ms), sub, secs + presentedBy('fastest'), 8000);
   } else if (ev.kind === 'overtake') {
     const now = performance.now();
     if (ev.pos > 3 && now - lastOvertakeToast < 3500) return; // keep the screen calm in busy phases
     lastOvertakeToast = now;
-    toast('', 'OVERTAKE', who(ev.car), `P${ev.pos}`, `passes <b>${splitName(ev.victim.name).last}</b>`, presentedBy('overtake'));
+    toast('', `${clsText(ev.cls)}OVERTAKE`, who(ev.car), `P${ev.pos}`, `passes <b>${splitName(ev.victim.name).last}</b>`, presentedBy('overtake'));
   } else if (ev.kind === 'pit') {
     toast('pit', 'PIT STOP', who(ev.car), `${(ev.boxMs / 1000).toFixed(1)}s`, `stationary · pit lane <b>${(ev.laneMs / 1000).toFixed(1)}s</b> · stop ${ev.stops}`, presentedBy('pit'));
   } else if (ev.kind === 'flag') {
     const was = lastFlag;
     lastFlag = ev.flag;
-    if (ev.flag === 2) toast('yellow', 'YELLOW FLAG', ev.car ? who(ev.car) : 'TRACK', '', ev.car ? 'incident involving' : 'caution');
-    else if (ev.flag === 0 && was === 2) toast('green', 'TRACK CLEAR', 'GREEN FLAG', '');
+    if (ev.flag === 100) toast('red', 'RED FLAG', ev.note || 'SESSION STOPPED', '');
+    else if (ev.flag === 2) toast('yellow', 'YELLOW FLAG', ev.car ? who(ev.car) : (ev.note || 'TRACK'), '', ev.car ? 'incident involving' : 'caution');
+    else if (ev.flag === 0 && (was === 2 || was === 100)) toast('green', 'TRACK CLEAR', 'GREEN FLAG', '');
     else if (ev.flag === 14) toast('white', 'FINAL LAP', 'WHITE FLAG', '');
     else if (ev.flag === 13) toast('white', 'CHEQUERED FLAG', state?.session.label || '', '');
     else if (ev.flag === 1) toast('green', 'GREEN FLAG', 'SESSION START', '');
   } else if (ev.kind === 'battle') {
-    if (!ui.battles) toast('', `BATTLE FOR P${ev.pos}`, splitName(ev.a.name).last, ev.gap.toFixed(3), `<b>${splitName(ev.b.name).last}</b> closing in`);
+    if (!ui.battles) toast('', `BATTLE FOR ${clsText(ev.cls)}P${ev.pos}`, splitName(ev.a.name).last, ev.gap.toFixed(3), `<b>${splitName(ev.b.name).last}</b> closing in`);
   } else if (ev.kind === 'session') {
     $('winner').classList.add('hidden');
     toast('', 'NEW SESSION', ev.session.label, '', track?.name || '');
@@ -569,7 +626,7 @@ function showWinner(ev) {
   const node = $('winner');
   const n = splitName(ev.car.name);
   const pod = ev.podium.slice(1).map((c, k) => `<span>P${k + 2}<b>${splitName(c.name).last}</b></span>`).join('');
-  node.innerHTML = `<div class="flag"></div><div class="inner"><div class="t">RACE WINNER</div><div class="n">${n.last}</div><div class="f">${dotted(n.first, carNo(ev.car))}</div><div class="podium">${pod}</div>${presentedBy('winner')}</div>`;
+  node.innerHTML = `<div class="flag"></div><div class="inner"><div class="t">${ev.cls || 'RACE'} WINNER</div><div class="n">${n.last}</div><div class="f">${dotted(n.first, carNo(ev.car))}</div><div class="podium">${pod}</div>${presentedBy('winner')}</div>`;
   node.classList.remove('hidden');
   setTimeout(() => node.classList.add('hidden'), 10000);
 }
